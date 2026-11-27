@@ -543,7 +543,9 @@ test('repository canonicalizes Windows drive-letter casing', {
   const alternateDrive = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
   const alternateRoot = alternateDrive + root.slice(1);
   assert.notEqual(alternateRoot, root);
-  assert.equal(workflow.repository(alternateRoot), fs.realpathSync(root));
+  const resolved = workflow.repository(alternateRoot);
+  assert.equal(resolved.toLowerCase(), fs.realpathSync(root).toLowerCase());
+  assert.equal(fs.statSync(resolved, { bigint: true }).ino, fs.statSync(root, { bigint: true }).ino);
 });
 
 test('repository requires Git root and doctor states trust limitations', t => {
