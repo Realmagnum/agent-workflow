@@ -11,8 +11,10 @@ function git(root, args) {
   return r.stdout;
 }
 export function repository(cwd) {
-  const root = git(cwd, ['rev-parse', '--show-toplevel']).trim();
-  if (fs.realpathSync(cwd) !== fs.realpathSync(root)) throw new Error('Run this command from the Git repository root.');
+  const root = fs.realpathSync(git(cwd, ['rev-parse', '--show-toplevel']).trim());
+  const current = fs.realpathSync(cwd);
+  const same = process.platform === 'win32' ? current.toLowerCase() === root.toLowerCase() : current === root;
+  if (!same) throw new Error('Run this command from the Git repository root.');
   return root;
 }
 // Never follow a symlink in workflow-owned paths, including parent directories.

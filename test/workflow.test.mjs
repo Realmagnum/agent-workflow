@@ -531,6 +531,21 @@ test('CLI failed check exits one, writes evidence and releases lock', t => {
   assert.equal(fs.existsSync(path.join(root, '.agent-workflow/lock')), false);
 });
 
+test('repository canonicalizes Windows drive-letter casing', {
+  skip: process.platform !== 'win32' ? 'Windows drive-letter casing regression; requires a Windows filesystem.' : false,
+}, t => {
+  const root = repo(t);
+  if (!/^[a-z]:[\\\\/]/i.test(root)) {
+    t.skip('Temporary repository uses a UNC path rather than a drive letter.');
+    return;
+  }
+  const drive = root[0];
+  const alternateDrive = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
+  const alternateRoot = alternateDrive + root.slice(1);
+  assert.notEqual(alternateRoot, root);
+  assert.equal(workflow.repository(alternateRoot), fs.realpathSync(root));
+});
+
 test('repository requires Git root and doctor states trust limitations', t => {
   const root = repo(t);
   assert.equal(workflow.repository(root), root);
