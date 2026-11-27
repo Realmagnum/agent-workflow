@@ -13,9 +13,13 @@ function git(root, args) {
 export function repository(cwd) {
   const root = fs.realpathSync(git(cwd, ['rev-parse', '--show-toplevel']).trim());
   const current = fs.realpathSync(cwd);
-  const same = process.platform === 'win32' ? current.toLowerCase() === root.toLowerCase() : current === root;
+  // Git for Windows may use long paths while Node resolves an 8.3 alias (or vice versa).
+  // Compare filesystem directory identity rather than textual spelling.
+  const rootStat = fs.statSync(root, { bigint: true });
+  const currentStat = fs.statSync(current, { bigint: true });
+  const same = rootStat.dev === currentStat.dev && rootStat.ino === currentStat.ino;
   if (!same) throw new Error('Run this command from the Git repository root.');
-  return root;
+  return current;
 }
 // Never follow a symlink in workflow-owned paths, including parent directories.
 export function safePath(root, relative) {
