@@ -1,0 +1,15 @@
+{
+  "name": "@realmagnum/agent-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A small, evidence-based workflow for people working with coding agents",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.20.0" },
+  "bin": { "agent-workflow": "bin/agent-workflow.mjs" },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check bin/agent-workflow.mjs && node --check src/workflow.mjs",
+    "verify": "npm run check && npm test"
+  }
+}
