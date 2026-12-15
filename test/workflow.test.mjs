@@ -695,3 +695,12 @@ test('doctor reports ignore coverage and warns when runtime files are not ignore
   assert.match(workflow.doctor(root), /Runtime changes\/lock are NOT ignored/);
   assert.match(workflow.doctor(root), /Runtime ignore: WARNING/);
 });
+
+test('doctor warns when config.json is ignored and does not certify its changes', t => {
+  const root = repo(t);
+  workflow.init(root);
+  write(root, '.gitignore', '.agent-workflow/config.json\n');
+  const out = workflow.doctor(root);
+  assert.match(out, /Config visible: NO/);
+  assert.match(out, /config\.json is ignored; changes to it will not be fingerprinted/);
+});

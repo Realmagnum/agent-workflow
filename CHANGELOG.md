@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-Fixes from the 2026-12-14 review: explicit `--self` review without impersonating an independent reviewer; submodule gitlink fingerprints; resilient `status`/`status --json`; lock ownership tokens and clearer recovery; execution environment and raw-byte logs; configurable `--timeout` and POSIX process-group termination; automatic `.agent-workflow/.gitignore`; `init --update`; optional auto-generated slug, `abandon`, and `status --json`; safer title validation; stronger `doctor`; root detection via `git rev-parse --show-prefix`; pinned CI actions with timeout; updated docs (OpenSpec 2.4.1, Windows CI).
+Fixes from the 2026-12-14 review: explicit `--self` review without impersonating an independent reviewer; submodule gitlink fingerprints; resilient `status`/`status --json`; lock ownership tokens and clearer recovery; execution environment and raw-byte logs; configurable `--timeout` and POSIX process-group termination; automatic `.agent-workflow/.gitignore`; `init --update`; optional auto-generated slug, `abandon`, and `status --json`; safer title validation; stronger `doctor`; root detection via `git rev-parse --show-prefix`; pinned CI actions with timeout; updated docs (OpenSpec 2.4.1, Windows CI). Final pass: `doctor` warns when config.json is ignored; the lock handle is closed before running commands so Windows cleanup is not blocked.
 
 ## 0.1.0
 

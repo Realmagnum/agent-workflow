@@ -139,9 +139,13 @@ export function withLock(root, fn) {
   catch (e) { if (e.code !== 'EEXIST') throw e; throw new Error('Another operation holds .agent-workflow/lock. If interrupted, confirm no command is running before removing this lock manually.'); }
   try {
     fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), token }));
+    // Do not hold an open handle while fn() runs: on Windows it can block a
+    // command (for example git clean) from removing an ignored runtime file.
+    fs.closeSync(fd);
+    fd = null;
     return fn();
   } finally {
-    try { fs.closeSync(fd); } catch {}
+    if (fd !== null) { try { fs.closeSync(fd); } catch {} }
     // Only remove our own lock; a check command may have deleted or replaced it.
     try {
       const current = JSON.parse(fs.readFileSync(lock, 'utf8'));
@@ -419,16 +423,24 @@ export function doctor(root) {
   let active = 0;
   let abandoned = 0;
   let runtimeIgnored = true;
-  const lockExists = initialized && fs.existsSync(safePath(root, '.agent-workflow/lock'));
+  let configIgnored = false;
+  let lockExists = false;
   if (initialized) {
     runtimeIgnored = gitCheckIgnore(root, '.agent-workflow/changes/probe') && gitCheckIgnore(root, '.agent-workflow/lock');
+    configIgnored = gitCheckIgnore(root, '.agent-workflow/config.json');
     if (!runtimeIgnored) warnings.push('Runtime changes/lock are NOT ignored. Run init --update or add .agent-workflow/.gitignore.');
+    if (configIgnored) warnings.push('Config .agent-workflow/config.json is ignored; changes to it will not be fingerprinted. Keep it visible to Git.');
+    try { lockExists = fs.existsSync(safePath(root, '.agent-workflow/lock')); }
+    catch { warnings.push('Lock path is a symlink or unsafe; inspect it manually.'); }
     if (lockExists) warnings.push('A workflow lock exists. Confirm no command is running before removing it manually.');
-    const dir = safePath(root, '.agent-workflow/changes');
-    if (fs.existsSync(dir)) {
+    let dir = null;
+    try { dir = safePath(root, '.agent-workflow/changes'); }
+    catch { warnings.push('Changes path is a symlink or unsafe; inspect it manually.'); }
+    if (dir && fs.existsSync(dir)) {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && validSlug(e.name))) {
         try {
-          const st = JSON.parse(fs.readFileSync(path.join(dir, entry.name, 'state.json'), 'utf8'));
+          const stateFile = safePath(root, `.agent-workflow/changes/${entry.name}/state.json`);
+          const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
           if (st.abandoned) abandoned++; else active++;
           if (st.check?.status === 'running') warnings.push(`${entry.name}: check is running or interrupted. Inspect logs and processes before retrying.`);
         } catch { warnings.push(`${entry.name}: invalid or unreadable state.json.`); }
@@ -442,7 +454,7 @@ export function doctor(root) {
     `Lock: ${lockExists ? 'exists' : 'none'}`,
   ];
   if (initialized) {
-    lines.push(`Runtime ignore: ${runtimeIgnored ? 'ok' : 'WARNING'}`, `Changes: ${active} active, ${abandoned} abandoned`);
+    lines.push(`Runtime ignore: ${runtimeIgnored ? 'ok' : 'WARNING'}`, `Config visible: ${configIgnored ? 'NO' : 'yes'}`, `Changes: ${active} active, ${abandoned} abandoned`);
     lines.push(...warnings.map(w => `Warning: ${w}`));
   }
   lines.push('No sandbox, identity authentication, automatic delegation, publication or deployment.');
