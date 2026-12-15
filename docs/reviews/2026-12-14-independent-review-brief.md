@@ -2,7 +2,7 @@
 
 **Заказчик:** владелец `Realmagnum/agent-workflow`
 **Дата выдачи:** 14 декабря 2026; редакция 2 — 16 декабря 2026
-**Целевой код:** `0.2.0`, коммит `2ed8d641731f04c3dd00aa7569c17dd5f6793042` (`main`)
+**Целевой код:** `0.2.0`, коммит `17e1e7b6660d9b482c74a61b451b6d0e2392f780` (`main`)
 **Язык отчёта:** русский или английский
 **Режим:** только чтение; репозиторий не изменять
 
@@ -35,7 +35,7 @@
 ```sh
 gh repo clone Realmagnum/agent-workflow
 cd agent-workflow
-git checkout 2ed8d641731f04c3dd00aa7569c17dd5f6793042
+git checkout 17e1e7b6660d9b482c74a61b451b6d0e2392f780
 ```
 
 Если клонировать нельзя — запроси архив; **не ревьюй по одному резюме**.
@@ -44,7 +44,7 @@ git checkout 2ed8d641731f04c3dd00aa7569c17dd5f6793042
 
 **Документация:** `README.md`, `docs/README.en.md`, `docs/workflows.md`, `docs/safety.md`, `docs/research.md`, `AGENTS.md`, `CHANGELOG.md`, `NOTICE.md`, `LICENSE`.
 
-**Контекст, который можно использовать:** CI run [46000940854](https://github.com/Realmagnum/agent-workflow/actions/runs/46000940854) (Node 22/24 × Ubuntu/macOS/Windows).
+**CI:** проверьте [запуски main](https://github.com/Realmagnum/agent-workflow/actions/workflows/ci.yml) для ревизии с этим кодом (Node 22/24 × Ubuntu/macOS/Windows).
 
 **Предыдущее ревью:** `docs/reviews/2026-12-14-code-review.md`. **Не открывай его до слепого прохода** (см. §4).
 
