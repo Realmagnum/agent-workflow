@@ -1,11 +1,20 @@
 {
   "name": "@realmagnum/agent-workflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A small, evidence-based workflow for people working with coding agents",
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=22.20.0" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Realmagnum/agent-workflow.git"
+  },
+  "homepage": "https://github.com/Realmagnum/agent-workflow",
+  "bugs": {
+    "url": "https://github.com/Realmagnum/agent-workflow/issues"
+  },
+  "author": "Realmagnum",
   "bin": { "agent-workflow": "bin/agent-workflow.mjs" },
   "scripts": {
     "test": "node --test",

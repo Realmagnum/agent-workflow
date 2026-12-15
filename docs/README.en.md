@@ -38,22 +38,27 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs finish fix-empty-input
 node /path/to/agent-workflow/bin/agent-workflow.mjs status fix-empty-input
 ```
 
+Without an independent reviewer, record an explicit self-review: `review fix-empty-input --by "Alice" --note "Self-checked" --self`. `finish` then says `self-reviewed; independence not verified`; it does not pretend the review was independent.
+
 ## Command reference
 
 Relative paths below are relative to the CLI source; use an absolute CLI path when working in another repository.
 
 ```text
-node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-run]
-node bin/agent-workflow.mjs new <slug> --route fix|feature|product|cross-repo|infra --title "..."
+node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-run] [--update]
+node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..."
 node bin/agent-workflow.mjs approve <slug> --by "name"
-node bin/agent-workflow.mjs check <slug> -- <program> [args]
-node bin/agent-workflow.mjs review <slug> --by "name" --note "..."
+node bin/agent-workflow.mjs check <slug> [--timeout seconds] -- <program> [args]
+node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self]
+node bin/agent-workflow.mjs abandon <slug> --reason "..."
 node bin/agent-workflow.mjs finish <slug>
-node bin/agent-workflow.mjs status [slug]
+node bin/agent-workflow.mjs status [slug] [--json]
 node bin/agent-workflow.mjs doctor
 ```
 
-`init` writes `.agent-workflow/config.json` and a self-contained skill:
+`slug` is optional for `new`: a safe one is generated from the title. `abandon` keeps history and marks a change as dropped. `status --json` provides machine-readable state.
+
+`init` writes `.agent-workflow/config.json`, `.agent-workflow/.gitignore` (`/changes/` and `/lock`; config stays visible), and a self-contained skill:
 
 | Tool | Skill path |
 | --- | --- |
@@ -62,23 +67,23 @@ node bin/agent-workflow.mjs doctor
 | `codex` | `.agents/skills/agent-workflow/SKILL.md` |
 | `generic` | No skill |
 
-Dry-run writes nothing. Conflicting files are never overwritten and existing directories are never deleted. Identical existing init files are left alone; `generic` is the default tool. The generated skill is self-contained. `new` creates `brief.md` and `state.json` in `.agent-workflow/changes/<slug>/`. Check output is stored as `runs/<id>/stdout.log` and `stderr.log`. Each run also retains `start.json` for interruption recovery and an immutable final `result.json` (metadata version 1) containing command, exit, before/after fingerprints, and stdout/stderr hashes. Review/finish/status verify result/log existence and integrity. Events and current state live in atomically replaced `state.json`, not a separate event journal. State-changing commands use one `.agent-workflow/lock` writer lock.
+Dry-run writes nothing. Conflicting files are never overwritten and existing directories are never deleted. `--update` explicitly refreshes generated config/skill and can switch `--tool`; old skills are kept for manual cleanup. Identical existing init files are left alone; `generic` is the default tool. The generated skill is self-contained. `new` creates `brief.md` and `state.json` in `.agent-workflow/changes/<slug>/`. Check output is stored as `runs/<id>/stdout.log` and `stderr.log` (raw bytes, including binary output). Each run also retains `start.json` for interruption recovery and an immutable final `result.json` (metadata version 1) containing command, timeout, environment (Node/Git/platform/cwd), exit, before/after fingerprints, and stdout/stderr hashes. Review/finish/status verify result/log existence and integrity. Events and current state live in atomically replaced `state.json`, not a separate event journal. State-changing commands use one `.agent-workflow/lock` writer lock with ownership-token checks.
 
-`init` **does not modify `.gitignore`**. Manually ignore `/.agent-workflow/changes/` and `/.agent-workflow/lock` in the target project before checking/committing; keep config visible to Git. Logs may contain sensitive data: **do not commit them**. Ignore rules do not untrack files already in Git.
+`init` creates a nested `.agent-workflow/.gitignore`; it does not modify the root `.gitignore`. Logs may contain sensitive data: do not commit them. Ignore rules do not untrack files already in Git.
 
 ## Evidence, not guarantees
 
 - Approval binds the brief's content hash. Editing the brief requires renewed approval.
 - Checks execute an explicit program and argument list, **without a shell**, recording stdout, stderr, exit status, and Git-workspace content fingerprints before and after execution. A changed workspace invalidates the run even with exit 0.
-- Review binds the current fingerprint. Source changes require new check/review evidence. The entire `.agent-workflow/changes/` directory and lock are excluded; the brief is bound separately. Tracked and nonignored untracked files are included; ignored untracked dependencies/artifacts are outside the fingerprint. Config is included when tracked or nonignored.
+- Review binds the current fingerprint. Source changes require new check/review evidence. The entire `.agent-workflow/changes/` directory and lock are excluded; the brief is bound separately. Tracked and nonignored untracked files are included; ignored untracked dependencies/artifacts are outside the fingerprint. Submodules are represented by their pinned gitlink commit in the index, not by nested worktree files. Config is included when tracked or nonignored.
 - `finish` requires current approval, a current passed check, and current review. It does not commit, push, publish, or deploy. For **`infra`, finish records local preparation only** and states: `Preparation completed locally. Applying infrastructure changes is NOT authorized.` Obtain separate operational authorization before applying anything.
-- The reviewer name must differ from the approver name (trimmed, case-insensitive comparison). This is a lightweight name distinction only: the CLI cannot authenticate identities or know the code author. A review name is an attestation, not proof of a distinct human. Independent review must be organized by the team.
+- By default the reviewer name must differ from the approver name (trimmed, case-insensitive comparison). `--self` records an explicit self-review and marks independence as unverified. The CLI cannot authenticate identities or know the code author. A review name is an attestation, not proof of a distinct human. Independent review must be organized by the team.
 - Exit 0 can mean **zero tests**. There is no automatic test-count detection. Use runner options that fail on empty selection and inspect the report; do not enable options such as `--passWithNoTests` for a mandatory gate.
-- Commands use `shell: false`, a fixed **120-second timeout**, and **8 MiB maxBuffer**; timeout/buffer errors do not pass. Timeout sends SIGKILL to the direct child, not the entire process tree: descendants may continue. Inspect processes and external effects before retrying. Commands are not sandboxed and inherit your user's privileges. No automatic delegation or deployment authorization is provided. Full Windows support is not yet confirmed by CI: `npm.cmd` cannot be executed directly with `shell: false`; use `node` with a runner's JS entry, or an explicitly chosen shell with understood risks.
+- Commands use `shell: false`, a default **120-second timeout** (configurable with `--timeout`, max 3600), and **8 MiB maxBuffer**; timeout/buffer errors do not pass. On POSIX timeout kills the process group; on Windows only the direct child is guaranteed, so descendants may continue. Inspect processes and external effects before retrying. Commands are not sandboxed and inherit your user's privileges. No automatic delegation or deployment authorization is provided. CI checks Windows on Node 22 and 24; `npm.cmd` still cannot be executed directly with `shell: false` — use `node` with a runner's JS entry, or an explicitly chosen shell with understood risks.
 - The fingerprint does not certify Git index/HEAD, environment, or dependencies. The CLI does not automatically match the executed check against acceptance commands in the brief. Owners/reviewers must inspect that themselves. This remains a **pilot**, not a proven quality-control system.
 
 For parallel work, agree on contracts and file ownership first, use a separate Git worktree per worker, then rerun checks and review on the integrated result. Worktrees are not security sandboxes. Cross-repository coordination is manual, not an atomic transaction.
 
-Optional **OpenSpec 2.2.0** must be installed separately at that pinned version following upstream instructions; it is neither a runtime dependency nor a bundled integration, and is not required for this workflow. Link relevant specs from the brief. Legacy opsx workflows require an upstream migration review rather than blindly copying old commands.
+Optional **OpenSpec 2.4.1** (current as of 16 December 2026) must be installed separately at that pinned version following upstream instructions; it is neither a runtime dependency nor a bundled integration, and is not required for this workflow. Link relevant specs from the brief. Legacy opsx workflows require an upstream migration review rather than blindly copying old commands.
 
 No development-speed or safety-performance claims are made. Measure results in your own environment.

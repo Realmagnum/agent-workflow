@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+Fixes from the 2026-12-14 review: explicit `--self` review without impersonating an independent reviewer; submodule gitlink fingerprints; resilient `status`/`status --json`; lock ownership tokens and clearer recovery; execution environment and raw-byte logs; configurable `--timeout` and POSIX process-group termination; automatic `.agent-workflow/.gitignore`; `init --update`; optional auto-generated slug, `abandon`, and `status --json`; safer title validation; stronger `doctor`; root detection via `git rev-parse --show-prefix`; pinned CI actions with timeout; updated docs (OpenSpec 2.4.1, Windows CI).
+
 ## 0.1.0
 
 First pilot release: five short task routes; safe skill initialization for OpenCode, Claude Code and Codex; brief-bound approval; explicit command checks with local logs and source fingerprints; review attestations; stale-evidence rejection; local completion; RU/EN guides. No runtime dependencies, automated deployment or sandbox claims.

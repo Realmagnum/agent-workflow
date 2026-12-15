@@ -401,18 +401,20 @@ test('fingerprint includes dangling symlink targets', t => {
   assert.notEqual(workflow.fingerprint(root), linked);
 });
 
-test('fingerprint refuses a Git-indexed submodule directory instead of certifying its contents', t => {
+test('fingerprint includes a submodule gitlink commit rather than reading nested files', t => {
   const root = approved(t);
   write(root, 'vendor/component/source.js', 'nested source');
-  // A gitlink index entry suffices; no remote clone or submodule transport needed.
-  const indexed = spawnSync('git', ['-C', root, 'update-index', '--add', '--cacheinfo',
-    `160000,${'1'.repeat(40)},vendor/component`], { encoding: 'utf8' });
-  assert.equal(indexed.status, 0, indexed.stderr);
-  const before = state(root);
-  assert.throws(() => workflow.fingerprint(root), /Directory\/submodule vendor\/component cannot be fingerprinted/);
-  assert.throws(() => workflow.check(root, slug, passCommand), /Run a separate workflow inside that repository/);
-  assert.deepEqual(state(root), before);
-  assert.equal(fs.existsSync(path.join(root, `.agent-workflow/changes/${slug}/runs`)), false);
+  const add = oid => spawnSync('git', ['-C', root, 'update-index', '--add', '--cacheinfo',
+    `160000,${oid},vendor/component`], { encoding: 'utf8' });
+  const first = add('1'.repeat(40));
+  assert.equal(first.status, 0, first.stderr);
+  const before = workflow.fingerprint(root);
+  assert.equal(workflow.check(root, slug, passCommand).passed, true);
+  write(root, 'vendor/component/source.js', 'changed nested source is a separate repository');
+  assert.equal(workflow.fingerprint(root), before);
+  const second = add('2'.repeat(40));
+  assert.equal(second.status, 0, second.stderr);
+  assert.notEqual(workflow.fingerprint(root), before);
 });
 
 test('fingerprint ignores ignored files and change metadata, not workflow config', t => {
@@ -564,3 +566,132 @@ test('repository requires Git root and doctor states trust limitations', t => {
 // Names are self-reported attestations, not authenticated reviewer identities.
 // Ignored files and metadata are deliberately outside source checks. These tests
 // do not claim sandboxing, real review quality, or exercise the 120-second timeout.
+
+test('init ignores runtime files and --update refreshes generated files without deleting old skills', t => {
+  const root = repo(t);
+  workflow.init(root, 'opencode');
+  assert.equal(fs.readFileSync(path.join(root, '.agent-workflow/.gitignore'), 'utf8'), '/changes/\n/lock\n');
+  assert.throws(() => workflow.init(root, 'claude'), /Existing file differs.*--update/);
+  assert.equal(fs.existsSync(path.join(root, '.claude')), false);
+  workflow.init(root, 'claude', false, { update: true });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.agent-workflow/config.json'), 'utf8')).tool, 'claude');
+  assert.ok(fs.existsSync(path.join(root, '.claude/skills/agent-workflow/SKILL.md')));
+  assert.ok(fs.existsSync(path.join(root, '.opencode/skills/agent-workflow/SKILL.md')), 'old skill is retained');
+  const skill = path.join(root, '.claude/skills/agent-workflow/SKILL.md');
+  fs.appendFileSync(skill, '\nmanual edit');
+  assert.throws(() => workflow.init(root, 'claude'), /Existing file differs/);
+  workflow.init(root, 'claude', false, { update: true });
+  assert.equal(fs.readFileSync(skill, 'utf8'), workflow.skillText());
+});
+
+test('explicit self-review is recorded as self-attested and not called independent', t => {
+  const root = approved(t);
+  assert.equal(workflow.check(root, slug, passCommand).passed, true);
+  assert.throws(() => workflow.review(root, slug, 'Alice', 'Checked by myself'), /independent reviewer/);
+  assert.match(workflow.review(root, slug, 'Alice', 'Checked by myself', { self: true }), /Self-review/);
+  assert.match(workflow.finish(root, slug), /self-reviewed; independence not verified/);
+  assert.match(workflow.status(root, slug), /review: current \(self-attested\)/);
+});
+
+test('abandon preserves history and blocks later transitions', t => {
+  const root = prepared(t);
+  assert.throws(() => workflow.abandon(root, slug, '  '), /Provide --reason/);
+  workflow.abandon(root, slug, 'Replaced by another task');
+  assert.match(workflow.status(root, slug), /Abandoned: Replaced by another task/);
+  assert.throws(() => workflow.approve(root, slug, 'Alice'), /abandoned/);
+  assert.throws(() => workflow.check(root, slug, passCommand), /abandoned/);
+  assert.throws(() => workflow.review(root, slug, 'Bob', 'x'), /abandoned/);
+  assert.throws(() => workflow.finish(root, slug), /abandoned/);
+  assert.throws(() => workflow.abandon(root, slug, 'again'), /already abandoned/);
+});
+
+test('status tolerates stray files and damaged changes and gives friendly errors', t => {
+  const root = repo(t);
+  assert.match(workflow.status(root), /Not initialized/);
+  workflow.init(root);
+  workflow.createChange(root, 'alpha', 'fix', 'Alpha');
+  workflow.createChange(root, 'beta', 'fix', 'Beta');
+  write(root, '.agent-workflow/changes/.DS_Store', 'junk');
+  assert.match(workflow.status(root), /alpha \(fix\): Alpha/);
+  fs.writeFileSync(path.join(root, '.agent-workflow/changes/beta/state.json'), '{oops');
+  const out = workflow.status(root);
+  assert.match(out, /alpha \(fix\): Alpha/);
+  assert.match(out, /beta: invalid state/);
+  const data = workflow.statusJson(root);
+  assert.equal(data.changes.length, 2);
+  assert.match(data.changes.find(item => item.slug === 'beta').error, /unreadable state/);
+  assert.throws(() => workflow.status(root, 'missing'), /was not found/);
+  assert.throws(() => workflow.status(root, '../escape'), /lowercase name/);
+});
+
+test('check rejects a command that removes the lock and reports it as failed', t => {
+  const root = approved(t);
+  const result = workflow.withLock(root, () => workflow.check(root, slug, [process.execPath, '-e', "require('fs').unlinkSync('.agent-workflow/lock')"]));
+  assert.equal(result.passed, false);
+  assert.match(result.message, /lock was removed or replaced/);
+  assert.equal(state(root).check.status, 'failed');
+  assert.equal(state(root).check.lockIntact, false);
+  assert.equal(fs.existsSync(path.join(root, '.agent-workflow/lock')), false);
+});
+
+test('check reports missing runtime files clearly instead of masking the error', t => {
+  const root = approved(t);
+  assert.throws(() => workflow.withLock(root, () => workflow.check(root, slug, ['git', 'clean', '-fdx'])),
+    /Workflow runtime files disappeared|Workflow state disappeared/);
+  assert.equal(fs.existsSync(path.join(root, '.agent-workflow')), false);
+});
+
+test('check preserves raw output bytes and records execution environment', t => {
+  const root = approved(t);
+  const result = workflow.check(root, slug, [process.execPath, '-e', 'process.stdout.write(Buffer.from([255,254,65]))']);
+  assert.equal(result.passed, true);
+  const check = state(root).check;
+  const log = fs.readFileSync(path.join(root, check.run, 'stdout.log'));
+  assert.deepEqual([...log], [255, 254, 65]);
+  assert.equal(check.stdoutHash, createHash('sha256').update(log).digest('hex'));
+  assert.match(check.environment.node, /^v/);
+  assert.equal(check.environment.platform, process.platform);
+  assert.ok(check.environment.git);
+  assert.equal(check.timeoutSeconds, 120);
+});
+
+test('check timeout is configurable and fails a never-ending command', t => {
+  const root = approved(t);
+  const result = workflow.check(root, slug, [process.execPath, '-e', 'setInterval(() => {}, 1000)'], { timeout: 1 });
+  assert.equal(result.passed, false);
+  assert.match(state(root).check.error, /ETIMEDOUT|timed out/i);
+  assert.equal(state(root).check.status, 'failed');
+  assert.throws(() => workflow.check(root, slug, passCommand, { timeout: 0 }), /Timeout must be/);
+});
+
+test('titles reject newlines and control characters', t => {
+  const root = prepared(t);
+  assert.throws(() => workflow.createChange(root, 'multi', 'fix', 'one\ntwo'), /single line/);
+  assert.throws(() => workflow.createChange(root, 'ctrl', 'fix', 'one\ttwo'), /single line/);
+  assert.equal(fs.existsSync(path.join(root, '.agent-workflow/changes/multi')), false);
+  assert.equal(fs.existsSync(path.join(root, '.agent-workflow/changes/ctrl')), false);
+});
+
+test('CLI derives a slug from a Russian title, supports --self, --json and abandon', t => {
+  const root = repo(t);
+  ok(cli(root, 'init', '--tool', 'generic'));
+  const created = ok(cli(root, 'new', '--route', 'fix', '--title', 'Исправить вход'));
+  assert.match(created, /Created ispravit-vkhod/);
+  ok(cli(root, 'approve', 'ispravit-vkhod', '--by', 'Alice'));
+  ok(cli(root, 'check', 'ispravit-vkhod', '--timeout', '5', '--', ...passCommand));
+  ok(cli(root, 'review', 'ispravit-vkhod', '--by', 'Alice', '--note', 'Self check', '--self'));
+  assert.match(ok(cli(root, 'finish', 'ispravit-vkhod')), /self-reviewed; independence not verified/);
+  const data = JSON.parse(ok(cli(root, 'status', '--json')));
+  assert.equal(data.changes[0].review.self, true);
+  ok(cli(root, 'abandon', 'ispravit-vkhod', '--reason', 'Superseded'));
+  assert.match(ok(cli(root, 'status', 'ispravit-vkhod')), /Abandoned: Superseded/);
+});
+
+test('doctor reports ignore coverage and warns when runtime files are not ignored', t => {
+  const root = repo(t);
+  workflow.init(root);
+  assert.match(workflow.doctor(root), /Runtime ignore: ok/);
+  fs.writeFileSync(path.join(root, '.agent-workflow/.gitignore'), '');
+  assert.match(workflow.doctor(root), /Runtime changes\/lock are NOT ignored/);
+  assert.match(workflow.doctor(root), /Runtime ignore: WARNING/);
+});
