@@ -580,8 +580,33 @@ test('init ignores runtime files and --update refreshes generated files without 
   const skill = path.join(root, '.claude/skills/agent-workflow/SKILL.md');
   fs.appendFileSync(skill, '\nmanual edit');
   assert.throws(() => workflow.init(root, 'claude'), /Existing file differs/);
-  workflow.init(root, 'claude', false, { update: true });
-  assert.equal(fs.readFileSync(skill, 'utf8'), workflow.skillText());
+  assert.throws(() => workflow.init(root, 'claude', false, { update: true }), /merge manually/);
+  assert.equal(fs.readFileSync(skill, 'utf8'), workflow.skillText() + '\nmanual edit');
+});
+
+test('update preflights custom ignore and config before switching tools', t => {
+  const root = repo(t);
+  workflow.init(root);
+  const config = path.join(root, '.agent-workflow/config.json');
+  const original = fs.readFileSync(config, 'utf8');
+  write(root, '.agent-workflow/.gitignore', '/private/\n');
+  for (const dry of [true, false]) assert.throws(() => workflow.init(root, 'claude', dry, { update: true }), /gitignore.*merge manually/);
+  assert.equal(fs.readFileSync(config, 'utf8'), original);
+  assert.equal(fs.existsSync(path.join(root, '.claude')), false);
+  fs.writeFileSync(config, '{"custom":true}');
+  assert.throws(() => workflow.init(root, 'claude', false, { update: true }), /config.json.*merge manually/);
+  assert.equal(fs.readFileSync(config, 'utf8'), '{"custom":true}');
+});
+
+test('binary file contents cannot mimic a second file in a fingerprint', t => {
+  const root = repo(t);
+  write(root, 'za', 'first');
+  write(root, 'zb', 'second');
+  const fp = workflow.fingerprint(root);
+  const mode = fs.statSync(path.join(root, 'zb')).mode & 0o111;
+  fs.unlinkSync(path.join(root, 'zb'));
+  write(root, 'za', `first\0"zb"file:${mode}:second`);
+  assert.notEqual(workflow.fingerprint(root), fp);
 });
 
 test('explicit self-review is recorded as self-attested and not called independent', t => {
@@ -629,9 +654,25 @@ test('check rejects a command that removes the lock and reports it as failed', t
   const result = workflow.withLock(root, () => workflow.check(root, slug, [process.execPath, '-e', "require('fs').unlinkSync('.agent-workflow/lock')"]));
   assert.equal(result.passed, false);
   assert.match(result.message, /lock was removed or replaced/);
-  assert.equal(state(root).check.status, 'failed');
-  assert.equal(state(root).check.lockIntact, false);
+  const check = state(root).check;
+  assert.equal(check.status, 'running');
+  const record = JSON.parse(fs.readFileSync(path.join(root, check.run, 'result.json'), 'utf8'));
+  assert.equal(record.status, 'failed');
+  assert.equal(record.lockIntact, false);
   assert.equal(fs.existsSync(path.join(root, '.agent-workflow/lock')), false);
+});
+
+test('same PID with a different token cannot finalize a check or delete the replacement lock', t => {
+  const root = approved(t);
+  const result = workflow.check(root, slug, [process.execPath, '-e', `
+    const fs = require('fs'), file = '.agent-workflow/lock';
+    const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({...lock, token: 'replacement'}));
+  `]);
+  assert.equal(result.passed, false);
+  assert.equal(state(root).check.status, 'running');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.agent-workflow/lock'), 'utf8')).token, 'replacement');
+  assert.throws(() => workflow.review(root, slug, 'Bob', 'Reviewed'), /Passing check missing/);
 });
 
 test('check reports missing runtime files clearly instead of masking the error', t => {
