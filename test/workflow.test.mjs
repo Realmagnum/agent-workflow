@@ -41,11 +41,21 @@ function symlink(t, target, link, type = 'file') {
 function state(root) {
   return JSON.parse(fs.readFileSync(path.join(root, '.agent-workflow/changes', slug, 'state.json'), 'utf8'));
 }
+const verified = { results: ['MS-001 verified | source.js | regression.js | Login succeeded'] };
+function fillBrief(root, name = slug) {
+  const file = path.join(root, '.agent-workflow/changes', name, 'brief.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('MS-001: ', 'MS-001: Valid credentials allow login.'));
+  write(root, 'regression.js', `const assert = require('node:assert/strict');
+const login = require('./source.js');
+assert.equal(login('valid'), true);
+assert.equal(login(''), false);`);
+}
 function prepared(t, route = 'fix') {
   const root = repo(t);
   workflow.init(root);
   write(root, 'source.js', 'export const value = 1;\n');
   workflow.withLock(root, () => workflow.createChange(root, slug, route, 'Fix login'));
+  fillBrief(root);
   return root;
 }
 function approved(t, route) {
@@ -60,7 +70,7 @@ function checked(t, route) {
 }
 function reviewed(t, route) {
   const root = checked(t, route);
-  workflow.review(root, slug, 'Bob', 'Acceptance and diff checked independently.');
+  workflow.review(root, slug, 'Bob', 'Acceptance and diff checked independently.', verified);
   return root;
 }
 function cli(root, ...args) {
@@ -136,6 +146,76 @@ test('init rejects existing and dangling symlinks in owned files and parents', a
   }
 });
 
+test('new changes cannot lose their Micro-Spec contract or approve an empty template', t => {
+  const root = repo(t);
+  workflow.init(root);
+  workflow.createChange(root, slug, 'fix', 'Login');
+  assert.throws(() => workflow.approve(root, slug, 'Alice'), /one line per requirement/);
+  for (const brief of ['No section', '## Micro-Spec\n', '## Micro-Spec\n- MS-001: OK\n- MS-001: conflict', '## Micro-Spec\n- MS-001: OK\n- MS-2: typo', '## Micro-Spec\n- MS-001: OK\n## Micro-Spec']) {
+    write(root, `.agent-workflow/changes/${slug}/brief.md`, brief);
+    assert.throws(() => workflow.approve(root, slug, 'Alice'));
+    assert.ok(workflow.statusJson(root, slug).specError);
+    assert.equal(state(root).approval, undefined);
+  }
+});
+
+test('each approved behavior needs current implementation, test and observed result', t => {
+  const root = prepared(t);
+  const brief = `.agent-workflow/changes/${slug}/brief.md`;
+  write(root, brief, '## Micro-Spec\r\n- MS-001: Valid credentials allow login.\r\n- MS-002: Empty credentials fail.\r\n');
+  write(root, 'source.js', "module.exports = input => input === 'valid';");
+  write(root, '.gitignore', 'ignored.js\n');
+  write(root, 'ignored.js', '');
+  workflow.approve(root, slug, 'Alice');
+  const run = () => ok(cli(root, 'check', slug, '--', process.execPath, 'regression.js'));
+  run();
+  const [first] = verified.results;
+  const second = 'MS-002 verified | source.js | regression.js | Empty credentials rejected';
+  const review = (...results) => workflow.review(root, slug, 'Bob', 'Checked both login paths', { results });
+  assert.throws(() => review(first), /MS-002/);
+  assert.throws(() => review(first, first), /Duplicate result/);
+  assert.throws(() => review(first, second.replace('002', '003')), /Unknown requirement/);
+  for (const file of ['../test.js', 'ignored.js', brief, 'missing.js', '-']) {
+    assert.throws(() => review(first, second.replace('regression.js', file)), /workspace fingerprint/);
+  }
+  assert.equal(state(root).review, undefined);
+  for (const outcome of ['partial', 'failed']) {
+    assert.match(review(first, `MS-002 ${outcome} | source.js | - | Missing UI test`), /Finish blocked: MS-002/);
+    assert.throws(() => workflow.finish(root, slug), /Not verified: MS-002/);
+    assert.equal(workflow.statusJson(root).changes[0].requirements[1].outcome, outcome);
+    assert.match(workflow.status(root), /MS-002 (partial|failed)/);
+  }
+  ok(cli(root, 'review', slug, '--by', 'Bob', '--note', 'Checked both cases', '--result', second, '--result', first));
+  workflow.finish(root, slug);
+  const report = workflow.statusJson(root, slug);
+  assert.equal(report.completion.current, true);
+  assert.equal(report.requirements[1].observation, 'Empty credentials rejected');
+  assert.equal(state(root).review.recordHash, state(root).check.recordHash);
+  run();
+  assert.equal(workflow.statusJson(root, slug).requirements[0].outcome, 'pending');
+  review(first, second);
+  const broken = state(root);
+  broken.review.results.pop();
+  write(root, `.agent-workflow/changes/${slug}/state.json`, JSON.stringify(broken));
+  assert.throws(() => workflow.finish(root, slug), /Missing --result/);
+  review(first, second);
+  fs.appendFileSync(path.join(root, 'regression.js'), '\n');
+  assert.equal(workflow.statusJson(root, slug).requirements[0].outcome, 'stale');
+  assert.throws(() => workflow.finish(root, slug), /Passing check missing or stale/);
+});
+
+test('legacy v1 changes still finish without a Micro-Spec report', t => {
+  const root = prepared(t);
+  const dir = `.agent-workflow/changes/${slug}`;
+  write(root, `${dir}/state.json`, JSON.stringify({ ...state(root), version: 1 }));
+  write(root, `${dir}/brief.md`, '## Acceptance\nLogin succeeds');
+  workflow.approve(root, slug, 'Alice');
+  workflow.check(root, slug, passCommand);
+  assert.throws(() => workflow.review(root, slug, 'Bob', 'Reviewed', verified), /Legacy change/);
+  workflow.review(root, slug, 'Bob', 'Legacy acceptance checked');
+  assert.match(workflow.finish(root, slug), /Completed locally/);
+});
+
 test('lifecycle enforces approval, passing check and independent review before local completion', t => {
   const root = prepared(t);
   assert.match(workflow.status(root, slug), /Request approval/);
@@ -149,7 +229,7 @@ test('lifecycle enforces approval, passing check and independent review before l
   assert.throws(() => workflow.finish(root, slug), /Independent review missing or stale/);
   assert.throws(() => workflow.review(root, slug, ' aLiCe ', 'Checked'), /independent reviewer/);
   assert.throws(() => workflow.review(root, slug, 'Bob', '  '), /Provide --note/);
-  workflow.review(root, slug, 'Bob', 'Diff and criteria checked.');
+  workflow.review(root, slug, 'Bob', 'Diff and criteria checked.', verified);
   assert.match(workflow.finish(root, slug), /Completed locally.*separate actions/);
   assert.match(workflow.status(root, slug), /completion: current/);
   assert.deepEqual(state(root).events.map(e => e.type), ['created', 'approved', 'check-started', 'check-passed', 'reviewed', 'completed']);
@@ -184,7 +264,7 @@ test('config edits stale checks, review and completion but preserve brief approv
   assert.throws(() => workflow.finish(root, slug), /Passing check missing or stale/);
   assert.equal(workflow.check(root, slug, passCommand).passed, true);
   assert.throws(() => workflow.finish(root, slug), /Independent review missing or stale/);
-  workflow.review(root, slug, 'Bob', 'Config and criteria rechecked.');
+  workflow.review(root, slug, 'Bob', 'Config and criteria rechecked.', verified);
   workflow.finish(root, slug);
   assert.match(workflow.status(root, slug), /completion: current/);
 });
@@ -207,7 +287,7 @@ test('recorded running check reports interruption and can recover with a fresh r
   assert.equal(state(root).review, undefined);
   assert.equal(state(root).completion, undefined);
   assert.equal(fs.existsSync(path.join(root, '.agent-workflow/lock')), false);
-  workflow.review(root, slug, 'Bob', 'Inspected interruption and fresh check.');
+  workflow.review(root, slug, 'Bob', 'Inspected interruption and fresh check.', verified);
   workflow.finish(root, slug);
   assert.match(workflow.status(root, slug), /completion: current/);
 });
@@ -493,6 +573,8 @@ test('CLI lifecycle preserves command argv literally without a shell or option r
   const root = repo(t);
   ok(cli(root, 'init'));
   ok(cli(root, 'new', slug, '--route', 'fix', '--title', 'CLI outcome'));
+  fillBrief(root, slug);
+  write(root, 'source.js', '');
   ok(cli(root, 'approve', slug, '--by', 'Alice'));
   const literal = ['space in argument', '; touch SHOULD-NOT-EXIST', '$(touch ALSO-NOT-CREATED)', '--by', '--', '*.js'];
   const code = `require('node:assert/strict').deepEqual(process.argv.slice(1), ${JSON.stringify(literal)}); console.log('argv preserved')`;
@@ -500,7 +582,7 @@ test('CLI lifecycle preserves command argv literally without a shell or option r
   assert.deepEqual(state(root).check.command, [process.execPath, '-e', code, '--', ...literal]);
   assert.equal(fs.existsSync(path.join(root, 'SHOULD-NOT-EXIST')), false);
   assert.equal(fs.existsSync(path.join(root, 'ALSO-NOT-CREATED')), false);
-  ok(cli(root, 'review', slug, '--by', 'Bob', '--note', 'CLI argv and criteria reviewed'));
+  ok(cli(root, 'review', slug, '--by', 'Bob', '--note', 'CLI argv and criteria reviewed', '--result', verified.results[0]));
   assert.match(ok(cli(root, 'finish', slug)), /Completed locally/);
   assert.match(ok(cli(root, 'status')), /completion: current/);
 });
@@ -613,7 +695,7 @@ test('explicit self-review is recorded as self-attested and not called independe
   const root = approved(t);
   assert.equal(workflow.check(root, slug, passCommand).passed, true);
   assert.throws(() => workflow.review(root, slug, 'Alice', 'Checked by myself'), /independent reviewer/);
-  assert.match(workflow.review(root, slug, 'Alice', 'Checked by myself', { self: true }), /Self-review/);
+  assert.match(workflow.review(root, slug, 'Alice', 'Checked by myself', { self: true, ...verified }), /Self-review/);
   assert.match(workflow.finish(root, slug), /self-reviewed; independence not verified/);
   assert.match(workflow.status(root, slug), /review: current \(self-attested\)/);
 });
@@ -718,9 +800,11 @@ test('CLI derives a slug from a Russian title, supports --self, --json and aband
   ok(cli(root, 'init', '--tool', 'generic'));
   const created = ok(cli(root, 'new', '--route', 'fix', '--title', 'Исправить вход'));
   assert.match(created, /Created ispravit-vkhod/);
+  fillBrief(root, 'ispravit-vkhod');
+  write(root, 'source.js', '');
   ok(cli(root, 'approve', 'ispravit-vkhod', '--by', 'Alice'));
   ok(cli(root, 'check', 'ispravit-vkhod', '--timeout', '5', '--', ...passCommand));
-  ok(cli(root, 'review', 'ispravit-vkhod', '--by', 'Alice', '--note', 'Self check', '--self'));
+  ok(cli(root, 'review', 'ispravit-vkhod', '--by', 'Alice', '--note', 'Self check', '--self', '--result', verified.results[0]));
   assert.match(ok(cli(root, 'finish', 'ispravit-vkhod')), /self-reviewed; independence not verified/);
   const data = JSON.parse(ok(cli(root, 'status', '--json')));
   assert.equal(data.changes[0].review.self, true);

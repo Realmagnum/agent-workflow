@@ -20,6 +20,13 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs new fix-empty-input --route 
 
 Edit `.agent-workflow/changes/fix-empty-input/brief.md` **before approval**. Include the expected behavior, scope, risks, acceptance criteria, and the project's actual verification command.
 
+Replace the placeholder with one observable behavior per line, using unique IDs MS-001 through MS-999. Spec Kit and OpenSpec are optional sources; copy the agreed behavior into the brief. See the [multi-requirement example](../examples/brief.md).
+
+```md
+## Micro-Spec
+- MS-001: Clearing the search field restores all rows.
+```
+
 ```sh
 node /path/to/agent-workflow/bin/agent-workflow.mjs approve fix-empty-input --by "Alice"
 ```
@@ -33,12 +40,14 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs check fix-empty-input -- nod
 An independent reviewer reads the brief, diff, and logs before recording an attestation:
 
 ```sh
-node /path/to/agent-workflow/bin/agent-workflow.mjs review fix-empty-input --by "Bob" --note "Reviewed empty input and normal-input regression; no outstanding findings"
+node /path/to/agent-workflow/bin/agent-workflow.mjs review fix-empty-input --by "Bob" --note "Reviewed filter reset" --result "MS-001 verified | src/search.js | test/empty-input.test.mjs | Clearing restored all 12 rows"
 node /path/to/agent-workflow/bin/agent-workflow.mjs finish fix-empty-input
 node /path/to/agent-workflow/bin/agent-workflow.mjs status fix-empty-input
 ```
 
-Without an independent reviewer, record an explicit self-review: `review fix-empty-input --by "Alice" --note "Self-checked" --self`. `finish` then says `self-reviewed; independence not verified`; it does not pretend the review was independent.
+Repeat `--result` once per ID with real project-relative paths (use `/`) and observations. Use `verified` only when confirmed, `partial` for gaps, `failed` for incorrect behavior. For the latter two, use `-` for missing files. Only all-verified reports can finish. The CLI checks file membership in the fingerprint; the reviewer judges actual coverage. For self-review use your own name and add `--self` to the same command with results.
+
+Upgrade the generated skill with `init --update --tool opencode` (substitute your tool). Pre-0.3.0 changes keep their original workflow without `--result`.
 
 ## Command reference
 
@@ -49,7 +58,7 @@ node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-r
 node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..."
 node bin/agent-workflow.mjs approve <slug> --by "name"
 node bin/agent-workflow.mjs check <slug> [--timeout seconds] -- <program> [args]
-node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self]
+node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] --result "MS-001 verified | code | test | observation" ...
 node bin/agent-workflow.mjs abandon <slug> --reason "..."
 node bin/agent-workflow.mjs finish <slug>
 node bin/agent-workflow.mjs status [slug] [--json]

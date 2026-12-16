@@ -25,6 +25,15 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs new fix-empty-input --route 
 ```
 
 1. Откройте `.agent-workflow/changes/fix-empty-input/brief.md`. Опишите проблему, ожидаемый результат, границы, риски и конкретную команду проверки. Сделайте это **до** согласования.
+   Агент переводит запрос в короткие наблюдаемые требования. Замените заготовку в brief, например:
+
+   ```md
+   ## Micro-Spec
+   - MS-001: При очистке поля поиска снова видны все строки.
+   ```
+
+   Добавляйте по одной строке на требование с уникальным номером `MS-001`…`MS-999`. Для большой задачи можно взять требования из Spec Kit или OpenSpec. Согласуется именно текст в brief. [Пример с четырьмя требованиями](examples/brief.md).
+
 2. Владелец задачи читает brief и явно согласовывает его:
 
 ```sh
@@ -37,15 +46,19 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs approve fix-empty-input --by
 node /path/to/agent-workflow/bin/agent-workflow.mjs check fix-empty-input -- node --test test/empty-input.test.mjs
 ```
 
-4. Независимый reviewer читает diff, brief и логи. Только после этого записывает заключение:
+4. Независимый reviewer читает diff, brief и логи. Для каждого ID добавляет `--result` с итогом, путями к реализации и тесту от корня проекта через `/` и наблюдаемым результатом. Замените пути и выводы на реальные:
 
 ```sh
-node /path/to/agent-workflow/bin/agent-workflow.mjs review fix-empty-input --by "Олег" --note "Проверил пустую строку и регрессию обычного ввода; замечаний нет"
+node /path/to/agent-workflow/bin/agent-workflow.mjs review fix-empty-input --by "Олег" --note "Проверил очистку фильтра" --result "MS-001 verified | src/search.js | test/empty-input.test.mjs | После очистки видны все 12 строк"
 node /path/to/agent-workflow/bin/agent-workflow.mjs finish fix-empty-input
 node /path/to/agent-workflow/bin/agent-workflow.mjs status fix-empty-input
 ```
 
-Если независимого reviewer нет, явно зафиксируйте самооценку: `review fix-empty-input --by "Ирина" --note "Проверил сам" --self`. `finish` тогда сообщает `self-reviewed; independence not verified` — это честная запись, а не имитация независимости.
+Если проверяете сами, укажите своё имя и добавьте `--self` к той же команде с результатами. `finish` пометит самооценку как `self-reviewed; independence not verified`.
+
+`verified` — поведение подтверждено, `partial` — проверено частично, `failed` — получен неверный результат. Для последних двух можно поставить `-` вместо отсутствующего пути. Например: `--result "MS-002 partial | src/search.js | - | Не проверено на телефоне"`. `status` покажет пробелы, `finish` потребует `verified` по всем ID. CLI сверяет файлы с проверенной версией проекта; соответствие теста требованию оценивает reviewer.
+
+При обновлении выполните `init --update --tool opencode` (подставьте свой инструмент). Задачи до 0.3.0 завершаются по старым правилам без `--result`.
 
 `finish` проверяет актуальность согласования, успешного запуска и ревью. Он **не делает commit, push, PR, публикацию или deploy**. Для `infra` он завершает **только локальную подготовку** и сообщает: `Preparation completed locally. Applying infrastructure changes is NOT authorized.` Разрешение на применение получают отдельно.
 
@@ -58,7 +71,7 @@ node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-r
 node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..."
 node bin/agent-workflow.mjs approve <slug> --by "name"
 node bin/agent-workflow.mjs check <slug> [--timeout seconds] -- <program> [args]
-node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self]
+node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] --result "MS-001 verified | code | test | observation" ...
 node bin/agent-workflow.mjs abandon <slug> --reason "..."
 node bin/agent-workflow.mjs finish <slug>
 node bin/agent-workflow.mjs status [slug] [--json]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+New changes use Micro-Spec in the approved brief. Review records per-ID outcomes, implementation and test paths, observations and the check record hash. `status` and `status --json` report gaps. `finish` requires all outcomes verified. Existing v1 changes keep the previous workflow. Refresh generated skills with `init --update --tool <tool>`.
+
 ## 0.2.0
 
 Upgrade: rerun `check` and `review` because each file now has its own digest. `init --update` preserves manual edits. Lost lock ownership prevents final state writes. Windows root detection preserves short path aliases.

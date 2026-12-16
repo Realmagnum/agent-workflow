@@ -8,6 +8,8 @@ Usage (from your project's Git root):
   agent-workflow approve <name> --by "Actual approver"
   agent-workflow check <name> [--timeout seconds] -- <program> [args]
   agent-workflow review <name> --by "Actual reviewer" --note "Findings" [--self]
+      --result "MS-001 verified | src/login.js | test/login.js | Empty input rejected" (repeat per ID)
+      Outcomes: verified, partial, failed. Use - for missing paths on partial/failed.
   agent-workflow abandon <name> --reason "Why this change is dropped"
   agent-workflow finish <name>
   agent-workflow status [name] [--json]
@@ -24,6 +26,11 @@ function parse(args, allowed) {
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const key = arg.slice(2);
     if (!allowed.includes(key)) throw new Error(`Unknown option ${arg}. Use --help.`);
+    if (key === 'result') {
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Missing value for --result.');
+      (opts.result ??= []).push(args[++i]);
+      continue;
+    }
     if (Object.hasOwn(opts, key)) throw new Error(`Duplicate option ${arg}.`);
     if (['dry-run', 'update', 'self', 'json'].includes(key)) opts[key] = true;
     else { if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Missing value for ${arg}.`); opts[key] = args[++i]; }
@@ -36,7 +43,7 @@ try {
   else {
     const commands = {
       init: ['tool', 'dry-run', 'update'], new: ['route', 'title'], approve: ['by'],
-      check: ['timeout'], review: ['by', 'note', 'self'], abandon: ['reason'],
+      check: ['timeout'], review: ['by', 'note', 'self', 'result'], abandon: ['reason'],
       finish: [], status: ['json'], doctor: [],
     };
     if (!Object.hasOwn(commands, command)) throw new Error(`Unknown command ${command}. Use --help.`);
@@ -57,7 +64,7 @@ try {
         }
         case 'approve': return workflow.approve(root, slug, opts.by);
         case 'check': { const r = workflow.check(root, slug, args.slice(separator + 1), opts.timeout === undefined ? {} : { timeout: Number(opts.timeout) }); if (!r.passed) process.exitCode = 1; return r.message; }
-        case 'review': return workflow.review(root, slug, opts.by, opts.note, { self: opts.self });
+        case 'review': return workflow.review(root, slug, opts.by, opts.note, { self: opts.self, results: opts.result });
         case 'abandon': return workflow.abandon(root, slug, opts.reason);
         case 'finish': return workflow.finish(root, slug);
         case 'status': return opts.json ? JSON.stringify(workflow.statusJson(root, slug), null, 2) : workflow.status(root, slug);
