@@ -59,9 +59,10 @@ function atomic(file, value) {
   replaceFile(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-function replaceFile(file, content) {
+function replaceFile(file, content, mode = 0o600) {
   const tmp = `${file}.${randomUUID()}.tmp`;
-  try { fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 }); fs.renameSync(tmp, file); }
+  const options = mode === null ? { flag: 'wx' } : { flag: 'wx', mode };
+  try { fs.writeFileSync(tmp, content, options); fs.renameSync(tmp, file); }
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 }
 
@@ -153,7 +154,7 @@ export function init(root, tool = 'generic', dryRun = false, options = {}) {
     if (!fs.existsSync(dest)) fs.writeFileSync(dest, content, { flag: 'wx' });
     else if (replacements.has(relative)) {
       if (fs.readFileSync(dest, 'utf8') !== replacements.get(relative)) throw new Error(`File changed during init: ${relative}. Inspect it and retry.`);
-      replaceFile(dest, content);
+      replaceFile(dest, content, null);
     }
   }
   return entries.map(([file]) => `${dryRun ? 'Would ensure' : 'Ready'}: ${file}`).join('\n') + '\nRuntime logs and lock are ignored by .agent-workflow/.gitignore; config stays visible to Git. Use --update to refresh generated files or switch --tool.';

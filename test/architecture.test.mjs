@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { audit, contract, render } from '../src/architecture.mjs';
+import { audit, contract, gitReader, render } from '../src/architecture.mjs';
 import * as w from '../src/workflow.mjs';
 
 const bin = fileURLToPath(new URL('../bin/agent-workflow.mjs', import.meta.url));
@@ -117,4 +117,10 @@ test('semantic review remains mandatory with a contract; drift blocks checks and
   assert.equal(w.statusJson(root, 'answer').completion.current, false);
   fs.unlinkSync(path.join(root, contract));
   assert.throws(check, /Missing architecture input/);
+});
+
+test('gitReader ignores empty trailing NUL entry in untracked files', t => {
+  const { root } = project(t);
+  const read = gitReader(root, false, w.safePath);
+  assert.throws(() => read(''), /Missing or excluded workspace file/);
 });

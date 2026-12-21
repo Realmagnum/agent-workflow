@@ -653,6 +653,40 @@ test('CLI parsing rejects unknown/duplicate/missing options, extra positionals a
   assert.match(ok(cli(root, '--help')), /NOT sandboxed/);
 });
 
+test('CLI parsing accepts dashed option values and --option=value forms', t => {
+  const root = repo(t);
+  ok(cli(root, 'init'));
+  rejected(cli(root, 'init', '--dry-run=true'), /does not take a value/);
+  rejected(cli(root, 'init', '--tool='), /Missing value/);
+  rejected(cli(root, 'init', '--tool', 'generic', '--tool=claude'), /Duplicate option/);
+  rejected(cli(root, 'new', 'bad-slug', '--route', '--title=Outcome'), /Missing value/);
+  ok(cli(root, 'new', 'dashed-title', '--route', 'fix', '--title', '--dry-run flag bug'));
+  assert.equal(workflow.statusJson(root, 'dashed-title').title, '--dry-run flag bug');
+  ok(cli(root, 'new', 'inline-title', '--route=fix', '--title=--route'));
+  assert.equal(workflow.statusJson(root, 'inline-title').title, '--route');
+  fillBrief(root, 'dashed-title');
+  write(root, 'source.js', '');
+  ok(cli(root, 'approve', 'dashed-title', '--by', 'Alice'));
+  ok(cli(root, 'check', 'dashed-title', '--', ...passCommand));
+  ok(cli(root, 'review', 'dashed-title', '--by', 'Bob', '--note', '--strict flag breaks parser', '--result=' + verified.results[0]));
+  assert.equal(workflow.statusJson(root, 'dashed-title').review.note, '--strict flag breaks parser');
+  ok(cli(root, 'review', 'dashed-title', '--by', 'Bob', '--note=--by', '--result', verified.results[0]));
+  assert.equal(workflow.statusJson(root, 'dashed-title').review.note, '--by');
+});
+
+test('init --update preserves default file mode on POSIX while state.json stays 0600', {
+  skip: process.platform === 'win32' ? 'Windows does not preserve POSIX file mode bits.' : false,
+}, t => {
+  const root = repo(t);
+  workflow.init(root, 'opencode');
+  const config = path.join(root, '.agent-workflow/config.json');
+  const initialMode = fs.statSync(config).mode & 0o777;
+  workflow.init(root, 'claude', false, { update: true });
+  assert.equal(fs.statSync(config).mode & 0o777, initialMode);
+  workflow.createChange(root, slug, 'fix', 'Outcome');
+  assert.equal(fs.statSync(path.join(root, '.agent-workflow/changes', slug, 'state.json')).mode & 0o777, 0o600);
+});
+
 test('CLI failed check exits one, writes evidence and releases lock', t => {
   const root = approved(t);
   const result = cli(root, 'check', slug, '--', process.execPath, '-e', 'process.exit(3)');

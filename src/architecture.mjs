@@ -73,7 +73,7 @@ export function gitReader(root, staged, safePath) {
     const file = line.slice(tab + 1);
     if (stage === '0' && /^100(644|755)$/.test(mode)) entries.set(file, oid);
   }
-  if (!staged) for (const file of git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0')) entries.set(file, null);
+  if (!staged) for (const file of git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean)) entries.set(file, null);
   return file => {
     requireThat(entries.has(file), `Missing or excluded ${staged ? 'index' : 'workspace'} file: ${file}.`);
     if (staged) return git(['cat-file', 'blob', entries.get(file)]);

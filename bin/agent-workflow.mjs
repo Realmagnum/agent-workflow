@@ -23,21 +23,42 @@ Use node /path/to/agent-workflow/bin/agent-workflow.mjs instead if not on PATH.
 Commands are NOT sandboxed. Completion does NOT authorize publication/deploy.
 Русское руководство: README.md; English: docs/README.en.md
 `;
+const booleanFlags = ['dry-run', 'update', 'self', 'json', 'staged', 'render'];
+const optionKey = arg => {
+  const eq = arg.indexOf('=');
+  return eq < 0 ? arg.slice(2) : arg.slice(2, eq);
+};
+
 function parse(args, allowed) {
   const opts = {}; const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
-    const key = arg.slice(2);
-    if (!allowed.includes(key)) throw new Error(`Unknown option ${arg}. Use --help.`);
-    if (key === 'result') {
-      if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Missing value for --result.');
-      (opts.result ??= []).push(args[++i]);
+    const eq = arg.indexOf('=');
+    const key = optionKey(arg);
+    const inline = eq < 0 ? undefined : arg.slice(eq + 1);
+    if (!allowed.includes(key)) throw new Error(`Unknown option --${key}. Use --help.`);
+    if (booleanFlags.includes(key)) {
+      if (inline !== undefined) throw new Error(`Option --${key} does not take a value.`);
+      if (Object.hasOwn(opts, key)) throw new Error(`Duplicate option --${key}.`);
+      opts[key] = true;
       continue;
     }
-    if (Object.hasOwn(opts, key)) throw new Error(`Duplicate option ${arg}.`);
-    if (['dry-run', 'update', 'self', 'json', 'staged', 'render'].includes(key)) opts[key] = true;
-    else { if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Missing value for ${arg}.`); opts[key] = args[++i]; }
+    let value;
+    if (inline !== undefined) {
+      if (!inline) throw new Error(`Missing value for --${key}.`);
+      value = inline;
+    } else {
+      const next = args[i + 1];
+      if (!next || (next.startsWith('--') && allowed.includes(optionKey(next)))) throw new Error(`Missing value for --${key}.`);
+      value = args[++i];
+    }
+    if (key === 'result') {
+      (opts.result ??= []).push(value);
+      continue;
+    }
+    if (Object.hasOwn(opts, key)) throw new Error(`Duplicate option --${key}.`);
+    opts[key] = value;
   }
   return { opts, positional };
 }
