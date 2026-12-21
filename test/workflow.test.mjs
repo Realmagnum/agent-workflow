@@ -250,7 +250,7 @@ test('each approved behavior needs current implementation, test and observed res
 test('legacy v1 changes still finish without a Micro-Spec report', t => {
   const root = prepared(t);
   const dir = `.agent-workflow/changes/${slug}`;
-  write(root, `${dir}/state.json`, JSON.stringify({ ...state(root), version: 1 }));
+  write(root, `${dir}/state.json`, JSON.stringify({ ...state(root), version: 1, depth: undefined }));
   write(root, `${dir}/brief.md`, '## Acceptance\nLogin succeeds');
   workflow.approve(root, slug, 'Alice');
   workflow.check(root, slug, passCommand);

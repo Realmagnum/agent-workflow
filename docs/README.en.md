@@ -12,6 +12,20 @@ For questions, the skill directs the agent to investigate read-only and answer. 
 
 `status --json` lists requirement IDs without current verification in `pendingIds`. Follow `next` for recovery, review and completion. An empty list alone cannot establish completion. The agent interprets intent and risk. The CLI checks recorded workflow state. Keep personal settings outside the shared skill.
 
+## Project knowledge
+
+Run `context --json` before initialization to list entry points and Markdown paths. Use `context knowledge` in this repository for a [worked example](specs/knowledge.md). Read only relevant C4 boundaries, decisions, requirements and tests.
+
+`fix` and `infra` use `brief` by default. `feature` uses `spec`. `product` and `cross-repo` use `architecture`. Override with `new --depth` when the impact differs. Existing v1/v2 tasks retain their previous rules.
+
+For `spec` or `architecture`, inspect `docs <slug> --dry-run` after approval. Run `docs <slug>` to create missing files. This copies approved Micro-Spec lines into Git-visible documents. Check for sensitive content first. Existing files are preserved. Fill Outcome and Scope. For architecture, complete the linked C4 and ADR sections. Before `check`, replace each Trace row with `- MS-001 | src/search.js | test/search.js` using actual paths. Match the review paths. Inspect `documentError` in `status --json`. Recheck after edits. Reviewers assess design consistency. Include these files with the code in Git; the CLI does not stage or commit them.
+
+## Optional architecture contract
+
+Adapt [contract.json](architecture/contract.json) to your project. `validate` checks regular files, declared dependencies, cycles and exact required or forbidden strings. `validate --render` prints Markdown with a Mermaid diagram. `validate --staged` reads the index only. The optional [pre-commit hook](../hooks/pre-commit) requires `agent-workflow` on PATH. Install it manually only when the target has a contract and no conflicting hooks. It does not run tests or check workflow completion.
+
+With a contract, v3 changes require `--architecture-note` on review. Describe affected callers, risk and evidence. The graph and string checks cannot infer actual calls or correctness. Each exception names a failing rule, a reason and an expiry date (`YYYY-MM-DD`, invalid from midnight UTC on that date). Unknown, unused and expired exceptions fail validation. Projects without contracts keep their previous workflow.
+
 ## Requirements and quick start
 
 Use **Node.js >=22.20** and Git. The CLI has no runtime dependencies: **no npm install is needed**. Run it **at the target Git repository root** (not a subdirectory), even when the CLI source lives elsewhere. Replace `/path/to/agent-workflow` with its actual location.
@@ -65,10 +79,13 @@ Relative paths below are relative to the CLI source; use an absolute CLI path wh
 
 ```text
 node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-run] [--update]
-node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..."
+node bin/agent-workflow.mjs context [slug] [--json]
+node bin/agent-workflow.mjs validate [--staged] [--json|--render]
+node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..." [--depth brief|spec|architecture]
+node bin/agent-workflow.mjs docs <slug> [--dry-run]
 node bin/agent-workflow.mjs approve <slug> --by "name"
 node bin/agent-workflow.mjs check <slug> [--timeout seconds] -- <program> [args]
-node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] --result "MS-001 verified | code | test | observation" ...
+node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] [--architecture-note "..."] --result "MS-001 verified | code | test | observation" ...
 node bin/agent-workflow.mjs abandon <slug> --reason "..."
 node bin/agent-workflow.mjs finish <slug>
 node bin/agent-workflow.mjs status [slug] [--json]

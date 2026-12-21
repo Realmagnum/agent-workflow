@@ -4,6 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { requirements, assess, validateResults } from './microspec.mjs';
 import { clarityHints, formatHints } from './clarity.mjs';
+import { depths, defaultDepth, documents, templates, verifyDocuments } from './knowledge.mjs';
+import { audit, contract, gitReader, readRegular, render } from './architecture.mjs';
 
 export const routes = ['fix', 'feature', 'product', 'cross-repo', 'infra'];
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -118,6 +120,8 @@ const skillV010 = 'd17f439865d352d00cfd3baa2349197643df2e5da237f16126697a58bf8ef
 const skillV020 = '3fd5566be50e6440279d1eb24f2a8399dc0654e603141741f6777a1eaded9f10';
 const skillV030 = 'ffd2fe63ef87c0101747d1086d09c42268a1b86724b91b5220242410f1587290';
 const skillV040 = '2c9b50986c75ffa48c08c3488c300d683277b6626a8909141bc5e1b8ed6b01e2';
+const publishedV040 = 'bf05c0a0cfed9286d388c037ecf601a715122c00adffbe4034c856b93eb86a8f';
+const skillV050 = 'bd1f3e1202daf5c9552b3b09f95ca8b8870abc63abcb630260d474df3b908c8d';
 const configText = tool => JSON.stringify({ version: 1, tool }, null, 2) + '\n';
 
 export function init(root, tool = 'generic', dryRun = false, options = {}) {
@@ -139,7 +143,7 @@ export function init(root, tool = 'generic', dryRun = false, options = {}) {
     if (text === content) continue;
     const known = relative === '.agent-workflow/config.json'
       ? Object.keys(dirs).some(name => text === configText(name))
-      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040].includes(hash(text));
+      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040, publishedV040, skillV050].includes(hash(text));
     if (!known || !update) throw new Error(`Existing file differs: ${relative}. Nothing was overwritten. ${known ? 'Use --update to refresh generated files.' : 'Preserve your edits and merge manually.'}`);
     replacements.set(relative, original);
   }
@@ -215,19 +219,22 @@ function cleanTitle(value) {
   return title;
 }
 
-export function createChange(root, slug, route, title) {
+export function createChange(root, slug, route, title, depth = defaultDepth(route)) {
   if (!routes.includes(route)) throw new Error('Choose --route ' + routes.join(', ') + '.');
+  if (!depths.includes(depth)) throw new Error('Choose --depth brief, spec or architecture.');
   const clean = cleanTitle(title);
+  const architecture = fs.existsSync(path.join(root, contract));
   const dir = slugPath(root, slug);
   if (fs.existsSync(dir)) throw new Error(`Change ${slug} already exists. Use status ${slug}.`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'brief.md'), `# ${clean}\n\nRoute: ${route}\n\n## Outcome / Результат\nName the user and the visible change. Use the same names throughout.\n\n## Scope / Границы\nWhat changes, and what must not change?\n\n## Micro-Spec\n- MS-001: \n\n## Checks / Проверки\nFor each ID: state the condition. Give one action per step. State the expected result.\nCopy the exact command from the project. Reject zero tests. Mark unknowns for clarification.\n\n## States and recovery / Состояния и восстановление\nInclude cancellation, retries, concurrency and interruption where relevant.\n\n## Risks / Риски\nPut warnings before risky steps. State when to stop. Describe rollback.\n${route === 'infra' ? '\nInfrastructure route: preparation and dry-run only. Completion does not authorize applying changes.\n' : ''}`, { flag: 'wx' });
-  atomic(path.join(dir, 'state.json'), { version: 2, slug, route, title: clean, events: [{ type: 'created', at: new Date().toISOString() }] });
-  return `Created ${slug}. Edit .agent-workflow/changes/${slug}/brief.md. Write one observable result per ID. Run status ${slug} before requesting approval.`;
+  atomic(path.join(dir, 'state.json'), { version: 3, depth, architecture, slug, route, title: clean, events: [{ type: 'created', at: new Date().toISOString() }] });
+  return `Created ${slug}. Depth: ${depth}. Edit .agent-workflow/changes/${slug}/brief.md. Write one observable result per ID. Run status ${slug} before requesting approval.`;
 }
 
 function validateState(state, slug) {
-  if (![1, 2].includes(state.version) || state.slug !== slug || !routes.includes(state.route) || !Array.isArray(state.events)) throw new Error('Unsupported or invalid change state.');
+  if (![1, 2, 3].includes(state.version) || state.slug !== slug || !routes.includes(state.route) || !Array.isArray(state.events)) throw new Error('Unsupported or invalid change state.');
+  if (state.version === 3 ? !depths.includes(state.depth) : state.depth !== undefined) throw new Error('Invalid change depth. Restore state.json.');
   for (const key of ['approval', 'check', 'review', 'completion', 'abandoned']) {
     if (state[key] !== undefined && (state[key] === null || typeof state[key] !== 'object' || Array.isArray(state[key]))) throw new Error('Unsupported or invalid change state.');
   }
@@ -248,7 +255,67 @@ function load(root, slug) {
   const briefFile = safePath(root, `.agent-workflow/changes/${slug}/brief.md`);
   if (!fs.existsSync(briefFile)) throw new Error(`Change ${slug} is incomplete: brief.md is missing.`);
   const brief = fs.readFileSync(briefFile, 'utf8');
-  return { root, dir, state, brief, briefHash: hash(brief) };
+  const briefHash = hash(state.version === 3 ? JSON.stringify([state.route, state.depth, brief]) : brief);
+  return { root, dir, state, brief, briefHash };
+}
+
+export function validate(root, options = {}) {
+  if (options.json && options.render) throw new Error('Choose --json or --render.');
+  const report = audit(gitReader(root, options.staged, safePath));
+  if (options.json) return JSON.stringify(report, null, 2);
+  if (options.render) return render(report);
+  return [`Architecture OK: ${report.components.length} components, ${report.rules} rules.`, ...report.warnings.map(w => `WARNING: ${w}`)].join('\n');
+}
+
+function architectureReport(ctx, files) {
+  if (ctx.state.version !== 3) return null;
+  if (!ctx.state.architecture && !files.has(contract) && !fs.existsSync(path.join(ctx.root, contract))) return null;
+  return audit(file => {
+    if (!files.has(file)) throw new Error(`Missing architecture input: ${file}. Check Git visibility.`);
+    return readRegular(safePath(ctx.root, file));
+  });
+}
+
+export function context(root, slug, json = false) {
+  // Discover paths without reading document bodies or requiring a local runtime.
+  if (slug && !validSlug(slug)) throw new Error('Use a short lowercase topic name, e.g. fix-login.');
+  const paths = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'README.md', 'AGENTS.md', 'docs']).split('\0');
+  const visible = [...new Set(paths)].filter(p => /^(?:AGENTS\.md|README\.md|docs\/(?:README\.md|(?:specs|architecture|adr)\/.+\.md))$/.test(p))
+    .filter(p => {
+      try { return fs.lstatSync(safePath(root, p)).isFile(); } catch { return false; }
+    }).sort();
+  const index = visible.filter(p => !/^docs\/(architecture|adr|specs)\//.test(p));
+  const map = { start: index };
+  if (paths.includes(contract) && fs.lstatSync(safePath(root, contract), { throwIfNoEntry: false })?.isFile()) map.start.push(contract);
+  for (const kind of ['architecture', 'adr', 'specs']) {
+    const entries = visible.filter(p => p.startsWith(`docs/${kind}/`));
+    map[kind] = slug ? entries.filter(p => p === `docs/${kind}/${slug}.md` || p.endsWith('/README.md')) : entries;
+  }
+  if (json) return JSON.stringify(map, null, 2);
+  return Object.entries(map).map(([key, entries]) => `${key}: ${entries.join(', ') || '—'}`).join('\n');
+}
+
+export function docs(root, slug, dryRun = false) {
+  const ctx = load(root, slug);
+  approved(ctx);
+  if (!documents(ctx.state).spec) throw new Error('This change uses only the local brief.');
+  const plan = Object.entries(templates(ctx.state, ctx.brief)).map(([file, text]) => {
+    const dest = safePath(root, file);
+    const keep = fs.existsSync(dest);
+    if (keep && !fs.lstatSync(dest).isFile()) throw new Error(`Not a regular file: ${file}`);
+    if (gitCheckIgnore(root, file)) throw new Error(`Ignored document: ${file}. Check Git rules.`);
+    return { file, text, dest, keep };
+  });
+  if (!dryRun) for (const { file, text, dest, keep } of plan) {
+    if (keep) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(safePath(root, file), text, { flag: 'wx' });
+  }
+  return plan.map(p => `${p.keep ? 'Keep' : dryRun ? 'Would create' : 'Created'}: ${p.file}`).join('\n') + '\nFill TODO fields and inspect the diff before check. Include the documents in Git with the code.';
+}
+
+function verifyKnowledge(ctx, files, results) {
+  verifyDocuments(ctx, files, file => fs.readFileSync(safePath(ctx.root, file), 'utf8'), results);
 }
 
 function save(ctx, type) {
@@ -271,10 +338,11 @@ export function approve(root, slug, by) {
   const ctx = load(root, slug);
   ensureActive(ctx);
   ctx.state.approval = { by: identity(by), briefHash: ctx.briefHash, at: new Date().toISOString() };
-  const hints = ctx.state.version === 2 ? clarityHints(requirements(ctx.brief)) : [];
+  const hints = ctx.state.version >= 2 ? clarityHints(requirements(ctx.brief)) : [];
   delete ctx.state.check; delete ctx.state.review; delete ctx.state.completion;
   save(ctx, 'approved');
-  return 'Approval recorded for this brief version. Implement the change, then run check.' + formatHints(hints);
+  const prepare = documents(ctx.state).spec ? ` Run docs ${slug} and complete the documents.` : '';
+  return `Approval recorded for this brief version.${prepare} Implement the change, then run check.` + formatHints(hints);
 }
 
 export function abandon(root, slug, reason) {
@@ -295,7 +363,10 @@ export function check(root, slug, command, options = {}) {
   if (!ownsLock(root, token)) throw new Error('Workflow lock lost. Inspect status before retrying.');
   const ctx = load(root, slug); approved(ctx);
   if (!command.length) throw new Error('Provide an explicit command after --, e.g. -- node --test.');
-  const before = fingerprint(root);
+  const files = new Set();
+  const before = fingerprint(root, files);
+  const architecture = architectureReport(ctx, files);
+  verifyKnowledge(ctx, files);
   const id = randomUUID();
   const relative = `.agent-workflow/changes/${slug}/runs/${id}`;
   const runDir = safePath(root, relative); fs.mkdirSync(runDir, { recursive: true });
@@ -330,6 +401,7 @@ export function check(root, slug, command, options = {}) {
   catch (e) { throw new Error(`Change brief/state became unusable during the check: ${e.message}`); }
   const lockIntact = ownsLock(root, token);
   if (JSON.stringify(latest.state) !== JSON.stringify(ctx.state)) throw new Error('State changed during check. Inspect status before retrying.');
+  if (architecture) ctx.state.check.architectureWarnings = architecture.warnings;
   const passed = result.status === 0 && !result.error && before === after && latest.briefHash === ctx.briefHash && lockIntact;
   ctx.state.check = {
     ...ctx.state.check, status: passed ? 'passed' : 'failed', afterFingerprint: after,
@@ -371,9 +443,14 @@ export function review(root, slug, by, note, options = {}) {
   const self = options.self === true;
   if (!self && reviewer.toLowerCase() === ctx.state.approval.by.toLowerCase()) throw new Error('Use an independent reviewer, different from the recorded approver, or pass --self to explicitly record a self-review. Identity is an attestation, not authentication.');
   ctx.state.review = { by: reviewer, note, fingerprint: fp, briefHash: ctx.briefHash, at: new Date().toISOString(), self };
+  if (architectureReport(ctx, files)) {
+    if (!options.architectureNote?.trim()) throw new Error('Provide --architecture-note with affected dependencies, risks and evidence.');
+    ctx.state.review.architectureNote = options.architectureNote.trim();
+  } else if (options.architectureNote !== undefined) throw new Error(`No active ${contract} for this change.`);
   let incomplete = [];
-  if (ctx.state.version === 2) {
+  if (ctx.state.version >= 2) {
     const results = assess(requirements(ctx.brief), options.results ?? [], files);
+    verifyKnowledge(ctx, files, results);
     Object.assign(ctx.state.review, { results, recordHash: ctx.state.check.recordHash });
     incomplete = results.filter(r => r.outcome !== 'verified').map(r => r.id);
   } else if (options.results?.length) throw new Error('Legacy change: create a new change to use Micro-Spec.');
@@ -389,6 +466,7 @@ export function finish(root, slug) {
   const files = new Set();
   const fp = fingerprint(root, files); currentCheck(ctx, fp);
   if (ctx.state.review?.fingerprint !== fp || ctx.state.review.briefHash !== ctx.briefHash) throw new Error('Independent review missing or stale. Request review of the current version.');
+  if (architectureReport(ctx, files) && !ctx.state.review.architectureNote?.trim()) throw new Error('Repeat review with --architecture-note.');
   const report = microReport(ctx, true, files);
   if (report.error) throw new Error(report.error);
   const pending = pendingIds(report);
@@ -411,6 +489,7 @@ function microReport(ctx, current, files) {
   try {
     if (review.recordHash !== check.recordHash) throw new Error('Check run changed. Repeat review.');
     const results = validateResults(specs, review.results, files);
+    verifyKnowledge(ctx, files, results);
     return { items: specs.map((spec, i) => ({ ...spec, ...results[i] })) };
   } catch (error) { return { items, error: error.message }; }
 }
@@ -422,11 +501,13 @@ function pendingIds(report) {
 function nextAction(state, flags) {
   if (flags.abandoned) return 'Abandoned. Create a new change if needed.';
   if (state.check?.status === 'running') return 'Inspect the running or interrupted check, logs and external effects before retrying.';
+  if (flags.architectureError) return flags.architectureError;
   if (flags.report.error) return flags.report.error;
   if (!flags.validApproval) return 'Request approval of the current brief.';
+  if (flags.documentError) return flags.documentError;
   if (state.check?.status === 'failed') return 'Inspect the failed check and its logs. Fix the cause within scope. Repeat check.';
   if (!flags.validCheck) return state.check ? 'Inspect stale or missing evidence. Repeat check on the current code.' : 'Implement, then run check.';
-  if (!flags.validReview) return 'Request independent review (or explicitly record self-review).';
+  if (!flags.validReview) return 'Request independent review (or explicitly record self-review).' + (flags.architecture ? ' Include --architecture-note.' : '');
   if (flags.pendingIds.length) return `Resolve ${flags.pendingIds.join(', ')}. Repeat check if needed. Repeat review.`;
   if (!flags.complete) return 'Run finish.';
   return state.route === 'infra' ? 'Preparation complete. Applying changes is NOT authorized.' : 'No local steps left. Publication/deploy is separate.';
@@ -437,11 +518,20 @@ function statusFlags(ctx, fp, files) {
   const validCheck = validApproval && ctx.state.check?.status === 'passed' && ctx.state.check.fingerprint === fp && ctx.state.check.briefHash === ctx.briefHash && ctx.state.check.lockIntact !== false && evidencePresent(ctx);
   const current = validCheck && ctx.state.review?.fingerprint === fp && ctx.state.review.briefHash === ctx.briefHash;
   const report = microReport(ctx, current, files);
-  const validReview = current && !report.error;
+  let documentError = null;
+  if (validApproval && !current) {
+    try { verifyKnowledge(ctx, files); } catch (error) { documentError = error.message; }
+  }
+  let architecture = null, architectureError = null;
+  try {
+    architecture = architectureReport(ctx, files);
+    if (architecture && current && !ctx.state.review.architectureNote?.trim()) architectureError = 'Repeat review with --architecture-note.';
+  } catch (error) { architectureError = error.message; }
+  const validReview = current && !report.error && !architectureError;
   const pending = pendingIds(report);
   const complete = validReview && !pending.length && ctx.state.completion?.fingerprint === fp && ctx.state.completion.briefHash === ctx.briefHash;
   const abandoned = Boolean(ctx.state.abandoned);
-  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, pendingIds: pending, hints: clarityHints(report.items) };
+  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, documentError, architecture, architectureError, pendingIds: pending, hints: clarityHints(report.items) };
   return { ...flags, next: nextAction(ctx.state, flags) };
 }
 
@@ -453,9 +543,11 @@ function statusEntry(root, slug, fp, files) {
   const checkText = f.validCheck ? 'passed/current' : ctx.state.check?.status === 'running' ? 'interrupted/running — inspect before retry' : 'missing/failed/stale';
   return [
     `${slug} (${ctx.state.route}): ${ctx.state.title}`,
+    ...(ctx.state.depth ? [`Depth: ${ctx.state.depth} ${Object.values(documents(ctx.state)).join(' ')}`.trim()] : []),
     ...(f.abandoned ? [`Abandoned: ${ctx.state.abandoned.reason}`] : []),
     `Approval: ${f.validApproval ? 'current' : 'missing/stale'}; check: ${checkText}; review: ${reviewText}; completion: ${f.complete ? 'current' : 'not current'}`,
     ...details,
+    ...(f.architecture?.warnings ?? []).map(w => `WARNING: ${w}`),
     formatHints(f.hints).trimStart(),
     `Next: ${f.next}`,
   ].filter(Boolean).join('\n');
@@ -483,6 +575,9 @@ function statusRecord(ctx, fp, files) {
   const f = statusFlags(ctx, fp, files);
   return {
     requirements: f.report.items, pendingIds: f.pendingIds, specError: f.report.error ?? null, clarityHints: f.hints,
+    depth: ctx.state.depth ?? 'brief', documents: documents(ctx.state), documentError: f.documentError,
+    architectureError: f.architectureError, architectureWarnings: f.architecture?.warnings ?? [],
+    architectureNote: f.validReview ? ctx.state.review.architectureNote ?? null : null,
     slug: ctx.state.slug, route: ctx.state.route, title: ctx.state.title, abandoned: f.abandoned,
     approval: { current: f.validApproval, by: ctx.state.approval?.by ?? null, at: ctx.state.approval?.at ?? null },
     check: { current: f.validCheck, status: ctx.state.check?.status ?? 'none', exitCode: ctx.state.check?.exitCode ?? null, run: ctx.state.check?.run ?? null },

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+Optional JSON architecture contracts, dependency diagrams, literal rules and expiring exceptions. `validate --staged` and an opt-in pre-commit hook check the Git index. Contract-aware v3 reviews require a separate architecture note.
+
+## 0.5.0
+
+`context` discovers documentation without reading its contents. New v3 tasks choose `brief`, `spec` or `architecture` by route or `--depth`. `docs` creates missing Git-visible Micro-Spec, C4 and ADR templates after approval. Checks validate the document set before execution. Review and finish reconcile trace paths and evidence. Existing v1/v2 tasks retain their previous rules. Refresh the installed skill with `init --update --tool <tool>`.
+
 ## 0.4.0
 
 The skill distinguishes questions from changes, checks assumptions and permissions, and accounts for blocked work. `status --json` adds `pendingIds`. The next step distinguishes interrupted, failed and stale checks from incomplete reviews.

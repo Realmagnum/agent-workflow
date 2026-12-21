@@ -12,6 +12,20 @@
 
 `status --json` показывает следующий шаг (`next`) и ID без актуального подтверждения (`pendingIds`). [Правила и примеры](docs/workflows.md#решения-агента). Для установленного skill выполните `init --update --tool opencode`, указав свой инструмент.
 
+## Как продолжить работу после смены агента
+
+Запустите `agent-workflow context` в корне проекта. Команда показывает пути к документам без загрузки их текста. В свежем клоне самого Agent Workflow попробуйте `node bin/agent-workflow.mjs context knowledge`. Начните с [карты документации](docs/README.md).
+
+Для `fix` и `infra` достаточно локального brief. Для `feature` после согласования запустите `docs <slug>`. Заполните спецификацию и укажите пути к реализации и тесту до `check`. Для `product` и `cross-repo` команда также подготовит карту архитектуры C4 и запись решения ADR. При создании задачи можно выбрать `--depth brief|spec|architecture` по последствиям изменения.
+
+Включите готовые документы в Git вместе с кодом. CLI не создаёт коммит. [Пример, порядок работы и диагностика](docs/workflows.md#глубина-и-документы).
+
+## Архитектурный контракт (по желанию)
+
+Попробуйте на этом проекте: `node bin/agent-workflow.mjs validate --render`. Команда читает [контракт](docs/architecture/contract.json) и выводит Markdown с диаграммой зависимостей Mermaid. Для своего проекта укажите собственные файлы и правила в `docs/architecture/contract.json`. Без контракта обычный цикл не меняется.
+
+В проекте с контрактом добавьте к `review` параметр `--architecture-note` с выводами о зависимостях, рисках и проверках. CLI проверяет объявленный граф и текстовые правила. Реальное поведение оценивает reviewer. [Формат, исключения и подключение хука](docs/contracts.md).
+
 ## Требования
 
 - Node.js **22.20 или новее** и Git.
@@ -76,10 +90,13 @@ node /path/to/agent-workflow/bin/agent-workflow.mjs status fix-empty-input
 
 ```text
 node bin/agent-workflow.mjs init [--tool opencode|claude|codex|generic] [--dry-run] [--update]
-node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..."
+node bin/agent-workflow.mjs context [slug] [--json]
+node bin/agent-workflow.mjs validate [--staged] [--json|--render]
+node bin/agent-workflow.mjs new [slug] --route fix|feature|product|cross-repo|infra --title "..." [--depth brief|spec|architecture]
+node bin/agent-workflow.mjs docs <slug> [--dry-run]
 node bin/agent-workflow.mjs approve <slug> --by "name"
 node bin/agent-workflow.mjs check <slug> [--timeout seconds] -- <program> [args]
-node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] --result "MS-001 verified | code | test | observation" ...
+node bin/agent-workflow.mjs review <slug> --by "name" --note "..." [--self] [--architecture-note "..."] --result "MS-001 verified | code | test | observation" ...
 node bin/agent-workflow.mjs abandon <slug> --reason "..."
 node bin/agent-workflow.mjs finish <slug>
 node bin/agent-workflow.mjs status [slug] [--json]

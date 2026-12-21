@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "components": [
+    { "id": "cli", "file": "bin/agent-workflow.mjs", "dependsOn": ["workflow"] },
+    { "id": "workflow", "file": "src/workflow.mjs", "dependsOn": ["architecture", "knowledge", "microspec", "clarity"] },
+    { "id": "architecture", "file": "src/architecture.mjs", "dependsOn": [] },
+    { "id": "knowledge", "file": "src/knowledge.mjs", "dependsOn": ["microspec"] },
+    { "id": "microspec", "file": "src/microspec.mjs", "dependsOn": [] },
+    { "id": "clarity", "file": "src/clarity.mjs", "dependsOn": [] }
+  ],
+  "rules": [
+    { "id": "explicit-command", "component": "workflow", "kind": "require", "literal": "shell: false" },
+    { "id": "pure-spec", "component": "microspec", "kind": "forbid", "literal": "node:child_process" },
+    { "id": "shared-parser", "component": "knowledge", "kind": "require", "literal": "from './microspec.mjs'" }
+  ],
+  "exceptions": []
+}

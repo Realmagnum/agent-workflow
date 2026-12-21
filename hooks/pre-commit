@@ -1,0 +1,4 @@
+#!/bin/sh
+# Install explicitly in the target repository. Requires agent-workflow on PATH.
+set -eu
+exec agent-workflow validate --staged
