@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as workflow from '../src/workflow.mjs';
+import { clarityHints } from '../src/clarity.mjs';
 
 const cliFile = fileURLToPath(new URL('../bin/agent-workflow.mjs', import.meta.url));
 const slug = 'fix-login';
@@ -146,6 +147,42 @@ test('init rejects existing and dangling symlinks in owned files and parents', a
   }
 });
 
+test('clarity hints identify the field, keep literals and count words per sentence', () => {
+  const hints = behavior => clarityHints([{ id: 'MS-001', behavior }]).map(h => h.rule);
+  assert.deepEqual(hints('При необходимости обновите данные, затем проверьте список.'), ['behavior', 'sequence']);
+  assert.deepEqual(hints('Search works as expected.'), ['behavior']);
+  assert.deepEqual(hints('The label reads `works as expected`. Set `cache_ttl` to 30 s.'), []);
+  assert.deepEqual(hints('Когда запрос пуст, список показывает все 12 строк.'), []);
+  assert.deepEqual(hints('word '.repeat(26)), ['long']);
+  assert.deepEqual(hints('word '.repeat(25) + 'ends. Short.'), ['long']);
+  assert.deepEqual(hints('word '.repeat(24) + 'ends. Short.'), []);
+});
+
+test('CLI gives advisory feedback at approval and review without changing the brief or gates', t => {
+  const root = prepared(t);
+  const brief = '## Micro-Spec\n- MS-001: Вход работает корректно.\n';
+  const file = write(root, `.agent-workflow/changes/${slug}/brief.md`, brief);
+  const before = state(root);
+  assert.match(ok(cli(root, 'status', slug)), /Hint MS-001 \(behavior\)/);
+  assert.deepEqual(state(root), before);
+  assert.match(ok(cli(root, 'approve', slug, '--by', 'Alice')), /Hint MS-001/);
+  assert.equal(fs.readFileSync(file, 'utf8'), brief);
+  assert.equal(workflow.check(root, slug, passCommand).passed, true);
+  const vague = ['--result', 'MS-001 verified | source.js | regression.js | OK'];
+  assert.match(ok(cli(root, 'review', slug, '--by', 'Bob', '--note', 'Login tested', ...vague)), /Hint MS-001 \(observation\)/);
+  const report = JSON.parse(ok(cli(root, 'status', '--json'))).changes[0];
+  assert.deepEqual(report.clarityHints.map(h => h.field), ['behavior', 'observation']);
+  assert.equal(report.specError, null);
+  assert.match(workflow.finish(root, slug), /Completed locally/);
+  workflow.review(root, slug, 'Bob', 'Login tested', verified);
+  assert.deepEqual(workflow.statusJson(root, slug).clarityHints.map(h => h.field), ['behavior']);
+  fs.writeFileSync(file, brief.replace('Вход работает корректно.', 'После входа открывается профиль.'));
+  const changed = workflow.statusJson(root, slug);
+  assert.deepEqual(changed.clarityHints, []);
+  assert.equal(changed.approval.current, false);
+  assert.throws(() => workflow.finish(root, slug), /Approval missing or stale/);
+});
+
 test('new changes cannot lose their Micro-Spec contract or approve an empty template', t => {
   const root = repo(t);
   workflow.init(root);
@@ -182,13 +219,18 @@ test('each approved behavior needs current implementation, test and observed res
   for (const outcome of ['partial', 'failed']) {
     assert.match(review(first, `MS-002 ${outcome} | source.js | - | Missing UI test`), /Finish blocked: MS-002/);
     assert.throws(() => workflow.finish(root, slug), /Not verified: MS-002/);
-    assert.equal(workflow.statusJson(root).changes[0].requirements[1].outcome, outcome);
+    const progress = workflow.statusJson(root).changes[0];
+    assert.equal(progress.requirements[1].outcome, outcome);
+    assert.deepEqual(progress.pendingIds, ['MS-002']);
+    assert.match(progress.next, /Resolve MS-002/);
     assert.match(workflow.status(root), /MS-002 (partial|failed)/);
   }
   ok(cli(root, 'review', slug, '--by', 'Bob', '--note', 'Checked both cases', '--result', second, '--result', first));
+  assert.equal(workflow.statusJson(root, slug).next, 'Run finish.');
   workflow.finish(root, slug);
   const report = workflow.statusJson(root, slug);
   assert.equal(report.completion.current, true);
+  assert.deepEqual(report.pendingIds, []);
   assert.equal(report.requirements[1].observation, 'Empty credentials rejected');
   assert.equal(state(root).review.recordHash, state(root).check.recordHash);
   run();
@@ -201,6 +243,7 @@ test('each approved behavior needs current implementation, test and observed res
   review(first, second);
   fs.appendFileSync(path.join(root, 'regression.js'), '\n');
   assert.equal(workflow.statusJson(root, slug).requirements[0].outcome, 'stale');
+  assert.deepEqual(workflow.statusJson(root, slug).pendingIds, ['MS-001', 'MS-002']);
   assert.throws(() => workflow.finish(root, slug), /Passing check missing or stale/);
 });
 
@@ -212,6 +255,7 @@ test('legacy v1 changes still finish without a Micro-Spec report', t => {
   workflow.approve(root, slug, 'Alice');
   workflow.check(root, slug, passCommand);
   assert.throws(() => workflow.review(root, slug, 'Bob', 'Reviewed', verified), /Legacy change/);
+  assert.deepEqual(workflow.statusJson(root, slug).clarityHints, []);
   workflow.review(root, slug, 'Bob', 'Legacy acceptance checked');
   assert.match(workflow.finish(root, slug), /Completed locally/);
 });
@@ -240,6 +284,7 @@ test('infrastructure completion explicitly does not authorize application', t =>
   const root = reviewed(t, 'infra');
   assert.match(fs.readFileSync(path.join(root, `.agent-workflow/changes/${slug}/brief.md`), 'utf8'), /preparation and dry-run only/);
   assert.match(workflow.finish(root, slug), /Applying infrastructure changes is NOT authorized/);
+  assert.match(workflow.statusJson(root, slug).next, /Applying changes is NOT authorized/);
 });
 
 test('source changes stale checks, review and completion; rerun needs fresh review', t => {
@@ -279,6 +324,7 @@ test('recorded running check reports interruption and can recover with a fresh r
   write(root, `.agent-workflow/changes/${slug}/state.json`, JSON.stringify(recorded));
   const interrupted = workflow.status(root, slug);
   assert.match(interrupted, /check: interrupted\/running — inspect before retry/);
+  assert.match(workflow.statusJson(root, slug).next, /external effects before retrying/);
   assert.match(interrupted, /review: missing\/stale; completion: not current/);
   assert.throws(() => workflow.finish(root, slug), /Passing check missing or stale/);
   assert.throws(() => workflow.review(root, slug, 'Bob', 'Cannot certify running'), /Passing check missing or stale/);
@@ -310,6 +356,7 @@ test('failed checks retain logs and revoke previous review/completion', t => {
   const current = state(root);
   assert.equal(current.check.status, 'failed');
   assert.equal(current.check.exitCode, 7);
+  assert.match(workflow.statusJson(root, slug).next, /Inspect the failed check/);
   assert.equal(current.review, undefined);
   assert.equal(current.completion, undefined);
   assert.equal(fs.readFileSync(path.join(root, current.check.run, 'stdout.log'), 'utf8'), 'test output\n');
@@ -386,7 +433,7 @@ test('missing or modified run evidence invalidates review, finish and displayed 
         assert.throws(() => workflow.finish(root, slug), /Passing check missing or stale/);
         const displayed = workflow.status(root, slug);
         assert.match(displayed, /Approval: current; check: missing\/failed\/stale; review: missing\/stale; completion: not current/);
-        assert.match(displayed, /Implement, then run check/);
+        assert.match(displayed, /Inspect stale or missing evidence. Repeat check/);
         assert.deepEqual(state(root), recorded, 'failed gates and status must not rewrite historical state');
         fs.writeFileSync(evidence, original);
         assert.match(workflow.status(root, slug), /check: passed\/current; review: current; completion: current/);

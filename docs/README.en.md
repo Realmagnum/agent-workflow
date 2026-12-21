@@ -6,6 +6,12 @@ A small local CLI for working with coding agents: **describe → approve → imp
 
 Inspired by [sortedmap/decomposition-pattern](https://github.com/sortedmap/decomposition-pattern), not a full fork. No mandatory microservices, application stack, or long product pipeline.
 
+## How the agent decides
+
+For questions, the skill directs the agent to investigate read-only and answer. For explicit changes, verify the cause and cover every requested outcome in the brief. Reuse current approval. Proceed with cheap reversible steps in scope. Check permission for the specific target before costly or external actions. Stop critical or irreversible steps and suggest a safe preview. Continue independent work.
+
+`status --json` lists requirement IDs without current verification in `pendingIds`. Follow `next` for recovery, review and completion. An empty list alone cannot establish completion. The agent interprets intent and risk. The CLI checks recorded workflow state. Keep personal settings outside the shared skill.
+
 ## Requirements and quick start
 
 Use **Node.js >=22.20** and Git. The CLI has no runtime dependencies: **no npm install is needed**. Run it **at the target Git repository root** (not a subdirectory), even when the CLI source lives elsewhere. Replace `/path/to/agent-workflow` with its actual location.
@@ -26,6 +32,10 @@ Replace the placeholder with one observable behavior per line, using unique IDs 
 ## Micro-Spec
 - MS-001: Clearing the search field restores all rows.
 ```
+
+Run `status fix-empty-input` before requesting approval. Replace vague claims such as “Search works properly” with a condition and an observable result. Preserve exact labels, units and paths. Put warnings before risky steps. Give one action per step. Ask about missing facts instead of guessing.
+
+After review, compare each observation with the expected result and the logs. `status --json` exposes `clarityHints` for requirements and current observations. These optional Russian and English wording checks never rewrite text or block completion. They cannot certify accuracy or ASD-STE100 compliance.
 
 ```sh
 node /path/to/agent-workflow/bin/agent-workflow.mjs approve fix-empty-input --by "Alice"

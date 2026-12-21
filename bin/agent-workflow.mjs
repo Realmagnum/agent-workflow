@@ -13,6 +13,7 @@ Usage (from your project's Git root):
   agent-workflow abandon <name> --reason "Why this change is dropped"
   agent-workflow finish <name>
   agent-workflow status [name] [--json]
+      Inspect optional clarity hints before approval and after review.
   agent-workflow doctor
 
 Use node /path/to/agent-workflow/bin/agent-workflow.mjs instead if not on PATH.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+The skill distinguishes questions from changes, checks assumptions and permissions, and accounts for blocked work. `status --json` adds `pendingIds`. The next step distinguishes interrupted, failed and stale checks from incomplete reviews.
+
+The generated skill now guides clear writing from the brief through handoff, checks and reporting. `status`, `approve` and `review` offer advisory wording hints. `status --json` includes `clarityHints`. Refresh an unmodified 0.3.0 skill with `init --update --tool <tool>`. Existing approvals and workflow rules are unchanged.
+
 ## 0.3.0
 
 New changes use Micro-Spec in the approved brief. Review records per-ID outcomes, implementation and test paths, observations and the check record hash. `status` and `status --json` report gaps. `finish` requires all outcomes verified. Existing v1 changes keep the previous workflow. Refresh generated skills with `init --update --tool <tool>`.
