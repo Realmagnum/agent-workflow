@@ -18,8 +18,9 @@
   "bin": { "agent-workflow": "bin/agent-workflow.mjs" },
   "scripts": {
     "test": "node --test",
-    "check": "node --check bin/agent-workflow.mjs && node --check src/workflow.mjs && node --check src/microspec.mjs && node --check src/clarity.mjs && node --check src/knowledge.mjs && node --check src/architecture.mjs && node --check evals/run.mjs",
+    "check": "node --check bin/agent-workflow.mjs && node --check src/workflow.mjs && node --check src/microspec.mjs && node --check src/clarity.mjs && node --check src/knowledge.mjs && node --check src/architecture.mjs && node --check evals/run.mjs && node --check evals/benchmark-score.mjs",
     "evals": "node evals/run.mjs",
+    "benchmark:score": "node evals/benchmark-score.mjs",
     "verify": "npm run check && node bin/agent-workflow.mjs validate && npm test && npm run evals"
   }
 }

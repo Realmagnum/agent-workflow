@@ -4,6 +4,8 @@
 
 Clarifies two recurring failure modes in the interaction pass. Immutable analysis or lookup results must be stored with their source inputs in the owning state and reused on retries, redeliveries and follow-up attempts instead of calling the expensive dependency again. A canonical ID that already exists in the owning model, DTO or neighbour proto must be copied into the new model and contract; do not resolve display names at runtime or patch another service's lookup to accept names. Reviewers check both paths explicitly.
 
+Adds `evals/benchmark-score.mjs` for repeated benchmark trials: a multi-dimensional optimal assessment (correctness, process, separate efficiency/telemetry, reliability across trials with pass@k/pass^k and confidence intervals) while preserving the previous 21-point proxy checklist via `--legacy` for backward-compatible comparison.
+
 ## 0.8.1
 
 Makes the interaction pass explicit before coding. The skill now asks for the public entry boundary, state owner and event publisher, canonical identifier source, batch/reuse opportunities and wiring evidence in the brief; the reviewer must verify the same points. The checklist clarifies that state owners write their own outbox events, a notification or consumer service is not a substitute for the public gateway, and canonical IDs from neighbouring models should be persisted instead of adapting downstream lookups to display names.
