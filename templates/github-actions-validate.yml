@@ -1,0 +1,24 @@
+# Template for a project that has docs/architecture/contract.json.
+# Copy to .github/workflows/architecture.yml and replace the placeholder ref.
+# Add your project's test command as a separate step when needed.
+name: Architecture contract
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Realmagnum/agent-workflow
+          ref: "<reviewed-agent-workflow-commit-sha>"
+          path: .tools/agent-workflow
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - run: node .tools/agent-workflow/bin/agent-workflow.mjs validate

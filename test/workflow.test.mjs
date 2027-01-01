@@ -89,7 +89,7 @@ function rejected(result, pattern) {
 }
 
 test('init dry-run is read-only and each tool is idempotent', async t => {
-  for (const [tool, skill] of [['generic', null], ['opencode', '.opencode'], ['claude', '.claude'], ['codex', '.agents']]) {
+  for (const [tool, skill] of [['generic', '.agents'], ['opencode', '.opencode'], ['claude', '.claude'], ['codex', '.agents']]) {
     await t.test(tool, t => {
       const root = repo(t);
       const before = fs.readdirSync(root);
@@ -486,6 +486,45 @@ test('check detects source and brief mutation even when command exits zero', asy
   }
 });
 
+test('optional Allowed Files scope guard blocks edits outside the approved list', t => {
+  const root = repo(t);
+  workflow.init(root);
+  write(root, 'source.js', 'module.exports = 1;\n');
+  write(root, 'regression.js', "require('node:assert/strict').equal(require('./source.js'), 1);\n");
+  workflow.withLock(root, () => workflow.createChange(root, slug, 'fix', 'Scoped change'));
+  const brief = `.agent-workflow/changes/${slug}/brief.md`;
+  const scoped = '# Scoped change\n\n## Allowed Files\n- source.js\n- regression.js\n\n## Micro-Spec\n- MS-001: Source exports 1.\n';
+  write(root, brief, scoped);
+  assert.match(workflow.approve(root, slug, 'Alice'), /Scope guard: 2 pattern/);
+  write(root, 'source.js', 'module.exports = 1; // reviewed edit\n');
+  write(root, 'regression.js', "require('node:assert/strict').equal(require('./source.js'), 1);\nconsole.log('checked');\n");
+  write(root, 'notes.txt', 'extra');
+  assert.throws(() => workflow.check(root, slug, [process.execPath, 'regression.js']), /Outside approved scope: notes\.txt/);
+  const blocked = workflow.statusJson(root, slug);
+  assert.match(blocked.scopeError, /notes\.txt/);
+  assert.match(blocked.next, /Outside approved scope/);
+  assert.deepEqual(blocked.scopePatterns, ['source.js', 'regression.js']);
+  assert.equal(state(root).check, undefined);
+  fs.unlinkSync(path.join(root, 'notes.txt'));
+  assert.equal(workflow.check(root, slug, [process.execPath, 'regression.js']).passed, true);
+  write(root, 'notes.txt', 'extra');
+  write(root, brief, scoped.replace('- regression.js', '- regression.js\n- notes.txt'));
+  assert.equal(workflow.statusJson(root, slug).approval.current, false);
+  workflow.approve(root, slug, 'Alice');
+  assert.equal(workflow.check(root, slug, [process.execPath, 'regression.js']).passed, true);
+  fs.unlinkSync(path.join(root, 'notes.txt'));
+  write(root, brief, scoped.replace(/- source\.js\n- regression\.js/, '- *.js\n- docs/**'));
+  assert.match(workflow.approve(root, slug, 'Alice'), /Scope guard/);
+  write(root, 'nested.txt', 'outside');
+  assert.throws(() => workflow.check(root, slug, [process.execPath, 'regression.js']), /nested\.txt/);
+  fs.unlinkSync(path.join(root, 'nested.txt'));
+  assert.equal(workflow.check(root, slug, [process.execPath, 'regression.js']).passed, true);
+  write(root, brief, scoped.replace('- source.js', '- ../escape'));
+  assert.throws(() => workflow.approve(root, slug, 'Alice'), /Invalid ## Allowed Files/);
+  assert.equal(workflow.statusJson(root, slug).approval.current, false);
+  assert.deepEqual(state(root).approval.scope, ['*.js', 'docs/**']);
+});
+
 test('fingerprint includes tracked/untracked source and deletion', t => {
   const root = repo(t);
   const file = write(root, 'tracked.js', 'one');
@@ -503,6 +542,15 @@ test('fingerprint includes tracked/untracked source and deletion', t => {
   assert.notEqual(workflow.fingerprint(root), original);
   fs.unlinkSync(path.join(root, 'new file.js'));
   assert.equal(workflow.fingerprint(root), original);
+});
+
+test('fingerprint keeps the 0.6.0 framing for deleted tracked files', t => {
+  const root = repo(t);
+  write(root, 'tracked.js', 'one');
+  assert.equal(spawnSync('git', ['-C', root, 'add', 'tracked.js']).status, 0);
+  fs.unlinkSync(path.join(root, 'tracked.js'));
+  const expected = createHash('sha256').update(JSON.stringify('tracked.js') + 'deleted').digest('hex');
+  assert.equal(workflow.fingerprint(root), expected);
 });
 
 test('fingerprint includes POSIX executable bits', {

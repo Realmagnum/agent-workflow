@@ -27,7 +27,11 @@ function fixture(t, route = 'product', depth) {
   const status = () => w.statusJson(root, 'login');
   const paths = status().documents;
   const fill = () => {
-    for (const p of Object.values(paths)) write(p, read(p).replace('TODO | TODO', 'login.cjs | test.cjs').replaceAll('TODO', 'Login service rejects empty input.'));
+    for (const p of Object.values(paths)) {
+      let text = read(p).replace('TODO | TODO', 'login.cjs | test.cjs');
+      text = text.replace(/(^## Owner Decisions\n)TODO:[^\n]*/, '$1No owner decisions');
+      write(p, text.replaceAll('TODO', 'Login service rejects empty input.'));
+    }
   };
   return { root, cli, write, read, status, paths, fill };
 }
@@ -93,6 +97,40 @@ test('architecture documents precede checks, survive a fresh clone and invalidat
   write(paths.c4, read(paths.c4) + '\nChanged boundary.');
   assert.equal(status().completion.current, false);
   assert.throws(() => w.finish(root, 'login'), /stale/);
+});
+
+test('spec validates owner decision forks and scope guard allows generated documents', t => {
+  const { root, read, write, paths, fill } = fixture(t, 'feature');
+  write('.agent-workflow/changes/login/brief.md', '# Login\n\n## Allowed Files\n- login.cjs\n- test.cjs\n\n## Micro-Spec\n- MS-001: Empty input fails.\n');
+  w.approve(root, 'login', 'Alice');
+  w.docs(root, 'login');
+  fill();
+  const spec = read(paths.spec);
+  write(paths.spec, spec.replace(/## Owner Decisions\n[\s\S]*?(?=\n## Scenarios)/, '## Owner Decisions\n### F1: Should login be required?\n- Situation / Ситуация: User opens app.\n'));
+  assert.throws(() => w.check(root, 'login', command), /Fill Situation, Why the owner decides, Options and Recommendation for F1/);
+  const fork = '## Owner Decisions\n### F1: Should login be required?\n- Situation / Ситуация: User opens app.\n- Why the owner decides / Почему решает владелец: Access changes for all users.\n- Options / Варианты: A) Require login; B) Keep guest access.\n- Recommendation / Рекомендация: A, because data is private.\n';
+  write(paths.spec, spec.replace(/## Owner Decisions\n[\s\S]*?(?=\n## Scenarios)/, '## Owner Decisions\nJust some prose.\n'));
+  assert.throws(() => w.check(root, 'login', command), /List decisions as ### F1 blocks/);
+  const duplicate = fork + '### F1: Duplicate\n- Situation / Ситуация: Again.\n- Why the owner decides / Почему решает владелец: Same.\n- Options / Варианты: A) One.\n- Recommendation / Рекомендация: A.\n';
+  write(paths.spec, spec.replace(/## Owner Decisions\n[\s\S]*?(?=\n## Scenarios)/, duplicate));
+  assert.throws(() => w.check(root, 'login', command), /Duplicate decision F1/);
+  write(paths.spec, spec.replace(/## Owner Decisions\n[\s\S]*?(?=\n## Scenarios)/, fork));
+  assert.equal(w.check(root, 'login', command).passed, true);
+  write('other.txt', 'outside');
+  assert.throws(() => w.check(root, 'login', command), /Outside approved scope: other\.txt/);
+});
+
+test('legacy v3 spec documents without new sections keep working', t => {
+  const { root, read, write, paths, fill } = fixture(t, 'feature');
+  const stateFile = '.agent-workflow/changes/login/state.json';
+  const legacy = JSON.parse(read(stateFile));
+  delete legacy.specVersion;
+  write(stateFile, JSON.stringify(legacy, null, 2));
+  w.approve(root, 'login', 'Alice');
+  w.docs(root, 'login');
+  assert.doesNotMatch(read(paths.spec), /## Owner Decisions/);
+  fill();
+  assert.equal(w.check(root, 'login', command).passed, true);
 });
 
 test('feature requires only a spec; ignored files and symlink parents are refused', t => {

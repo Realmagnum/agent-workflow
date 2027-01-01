@@ -75,7 +75,7 @@ function slugPath(root, slug) {
   return safePath(root, `.agent-workflow/changes/${slug}`);
 }
 
-export function fingerprint(root, regularFiles) {
+export function fingerprint(root, regularFiles, snapshot) {
   const gitlinks = new Map();
   for (const record of git(root, ['ls-files', '-s', '-z']).split('\0').filter(Boolean)) {
     const tab = record.indexOf('\t');
@@ -88,33 +88,38 @@ export function fingerprint(root, regularFiles) {
   for (const file of files) {
     if (file.startsWith('.agent-workflow/changes/') || file === '.agent-workflow/lock') continue;
     digest.update(JSON.stringify(file));
+    let descriptor;
     if (gitlinks.has(file)) {
       // A submodule is an index gitlink. Its worktree is a separate repository;
       // record the pinned commit instead of reading arbitrary nested files.
-      digest.update(`gitlink:${gitlinks.get(file)}`);
-      digest.update('\0');
-      continue;
+      descriptor = `gitlink:${gitlinks.get(file)}`;
+    } else {
+      const full = path.join(root, file);
+      let stat;
+      try { stat = fs.lstatSync(full); } catch (e) { if (e.code !== 'ENOENT') throw e; descriptor = 'deleted'; }
+      if (!descriptor) {
+        if (stat.isSymbolicLink()) descriptor = 'link:' + fs.readlinkSync(full);
+        else if (stat.isFile()) {
+          regularFiles?.add(file);
+          // Frame binary contents separately: embedded NULs must not look like file boundaries.
+          const contents = createHash('sha256');
+          hashFile(contents, full);
+          descriptor = `file:${stat.mode & 0o111}:${contents.digest('hex')}`;
+        }
+        else if (stat.isDirectory()) throw new Error(`Unexpected directory ${file} cannot be fingerprinted. Run a separate workflow inside that repository.`);
+        else throw new Error(`Unsupported source file: ${file}`);
+      }
     }
-    const full = path.join(root, file);
-    let stat;
-    try { stat = fs.lstatSync(full); } catch (e) { if (e.code !== 'ENOENT') throw e; digest.update('deleted'); continue; }
-    if (stat.isSymbolicLink()) digest.update('link:' + fs.readlinkSync(full));
-    else if (stat.isFile()) {
-      regularFiles?.add(file);
-      // Frame binary contents separately: embedded NULs must not look like file boundaries.
-      const contents = createHash('sha256');
-      hashFile(contents, full);
-      digest.update(`file:${stat.mode & 0o111}:${contents.digest('hex')}`);
-    }
-    else if (stat.isDirectory()) throw new Error(`Unexpected directory ${file} cannot be fingerprinted. Run a separate workflow inside that repository.`);
-    else throw new Error(`Unsupported source file: ${file}`);
+    snapshot?.set(file, descriptor);
+    digest.update(descriptor);
+    if (descriptor === 'deleted') continue;
     digest.update('\0');
   }
   return digest.digest('hex');
 }
 
 export function skillText() {
-  return fs.readFileSync(new URL('./SKILL.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  return fs.readFileSync(new URL('../skills/agent-workflow/SKILL.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 }
 
 const skillV010 = 'd17f439865d352d00cfd3baa2349197643df2e5da237f16126697a58bf8effe8';
@@ -123,17 +128,18 @@ const skillV030 = 'ffd2fe63ef87c0101747d1086d09c42268a1b86724b91b5220242410f1587
 const skillV040 = '2c9b50986c75ffa48c08c3488c300d683277b6626a8909141bc5e1b8ed6b01e2';
 const publishedV040 = 'bf05c0a0cfed9286d388c037ecf601a715122c00adffbe4034c856b93eb86a8f';
 const skillV050 = 'bd1f3e1202daf5c9552b3b09f95ca8b8870abc63abcb630260d474df3b908c8d';
+const skillV060 = 'da634d48134fe0de477c4796a3b6b10b2a24a3a348804b4027e69f63519a8459';
 const configText = tool => JSON.stringify({ version: 1, tool }, null, 2) + '\n';
 
 export function init(root, tool = 'generic', dryRun = false, options = {}) {
   const update = options.update === true;
-  const dirs = { generic: null, opencode: '.opencode/skills', claude: '.claude/skills', codex: '.agents/skills' };
+  const dirs = { generic: '.agents/skills', opencode: '.opencode/skills', claude: '.claude/skills', codex: '.agents/skills' };
   if (!Object.hasOwn(dirs, tool)) throw new Error('Choose --tool opencode, claude, codex or generic.');
   const entries = [
     ['.agent-workflow/config.json', configText(tool)],
     ['.agent-workflow/.gitignore', '/changes/\n/lock\n'],
+    [`${dirs[tool]}/agent-workflow/SKILL.md`, skillText()],
   ];
-  if (dirs[tool]) entries.push([`${dirs[tool]}/agent-workflow/SKILL.md`, skillText()]);
   const replacements = new Map();
   for (const [relative, content] of entries) {
     const dest = safePath(root, relative);
@@ -144,7 +150,7 @@ export function init(root, tool = 'generic', dryRun = false, options = {}) {
     if (text === content) continue;
     const known = relative === '.agent-workflow/config.json'
       ? Object.keys(dirs).some(name => text === configText(name))
-      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040, publishedV040, skillV050].includes(hash(text));
+      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040, publishedV040, skillV050, skillV060].includes(hash(text));
     if (!known || !update) throw new Error(`Existing file differs: ${relative}. Nothing was overwritten. ${known ? 'Use --update to refresh generated files.' : 'Preserve your edits and merge manually.'}`);
     replacements.set(relative, original);
   }
@@ -228,8 +234,8 @@ export function createChange(root, slug, route, title, depth = defaultDepth(rout
   const dir = slugPath(root, slug);
   if (fs.existsSync(dir)) throw new Error(`Change ${slug} already exists. Use status ${slug}.`);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'brief.md'), `# ${clean}\n\nRoute: ${route}\n\n## Outcome / Результат\nName the user and the visible change. Use the same names throughout.\n\n## Scope / Границы\nWhat changes, and what must not change?\n\n## Micro-Spec\n- MS-001: \n\n## Checks / Проверки\nFor each ID: state the condition. Give one action per step. State the expected result.\nCopy the exact command from the project. Reject zero tests. Mark unknowns for clarification.\n\n## States and recovery / Состояния и восстановление\nInclude cancellation, retries, concurrency and interruption where relevant.\n\n## Risks / Риски\nPut warnings before risky steps. State when to stop. Describe rollback.\n${route === 'infra' ? '\nInfrastructure route: preparation and dry-run only. Completion does not authorize applying changes.\n' : ''}`, { flag: 'wx' });
-  atomic(path.join(dir, 'state.json'), { version: 3, depth, architecture, slug, route, title: clean, events: [{ type: 'created', at: new Date().toISOString() }] });
+  fs.writeFileSync(path.join(dir, 'brief.md'), `# ${clean}\n\nRoute: ${route}\n\n## Outcome / Результат\nName the user and the visible change. Use the same names throughout.\n\n## Scope / Границы\nWhat changes, and what must not change?\n\n## Micro-Spec\n- MS-001: \n\n## Checks / Проверки\nFor each ID: state the condition. Give one action per step. State the expected result.\nCopy the exact command from the project. Reject zero tests. Mark unknowns for clarification.\n\n## Allowed Files / Разрешённые файлы\nOptional scope guard. After approval, list one project-relative path or glob per line starting with "- ". Edits outside the list block check. Workflow documents created by docs are allowed automatically. Leave empty to disable.\n\n## States and recovery / Состояния и восстановление\nInclude cancellation, retries, concurrency and interruption where relevant.\n\n## Risks / Риски\nPut warnings before risky steps. State when to stop. Describe rollback.\n${route === 'infra' ? '\nInfrastructure route: preparation and dry-run only. Completion does not authorize applying changes.\n' : ''}`, { flag: 'wx' });
+  atomic(path.join(dir, 'state.json'), { version: 3, specVersion: 2, depth, architecture, slug, route, title: clean, events: [{ type: 'created', at: new Date().toISOString() }] });
   return `Created ${slug}. Depth: ${depth}. Edit .agent-workflow/changes/${slug}/brief.md. Write one observable result per ID. Run status ${slug} before requesting approval.`;
 }
 
@@ -335,15 +341,71 @@ function approved(ctx) {
 
 function identity(value) { if (!value?.trim()) throw new Error('Provide --by with the actual approver/reviewer name.'); return value.trim(); }
 
+function parseScope(brief) {
+  const parts = brief.replaceAll('\r\n', '\n').split(/^##[ \t]+Allowed Files(?:[ \t]*\/[ \t]*Разрешённые файлы)?[ \t]*$/m);
+  if (parts.length === 1) return [];
+  if (parts.length > 2) throw new Error('Use one ## Allowed Files section in brief.md.');
+  const patterns = [];
+  for (const raw of parts[1].split(/^#{1,2}[ \t]/m, 1)[0].split('\n')) {
+    const line = raw.trim();
+    if (!line.startsWith('- ')) continue;
+    const pattern = line.slice(2).trim().replace(/^`|`$/g, '');
+    if (!pattern) continue;
+    if (/\s|[\x00-\x1f\x7f\\:]/.test(pattern) || pattern.startsWith('/') || pattern.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
+      throw new Error(`Invalid ## Allowed Files entry: ${line}. Use one project-relative path or glob per line, without spaces or traversal.`);
+    }
+    patterns.push(pattern);
+  }
+  return [...new Set(patterns)];
+}
+
+function patternRegex(pattern) {
+  let source = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') { source += '(?:.*/)?'; i += 2; } else { source += '.*'; i += 1; }
+      } else source += '[^/]*';
+    } else if (char === '?') source += '[^/]';
+    else source += /[.*+?^${}()|[\]\\]/.test(char) ? `\\${char}` : char;
+  }
+  return new RegExp(`^${source}$`);
+}
+
+function scopeViolations(ctx, snapshot) {
+  const approval = ctx.state.approval;
+  if (!approval?.scope?.length || approval.briefHash !== ctx.briefHash) return [];
+  const baseline = approval.baseline ?? {};
+  const generated = new Set(Object.values(documents(ctx.state)));
+  const patterns = approval.scope.map(patternRegex);
+  const allowed = file => generated.has(file) || patterns.some(expression => expression.test(file));
+  const violations = new Set();
+  for (const [file, digest] of snapshot) {
+    const previous = Object.hasOwn(baseline, file) ? baseline[file] : undefined;
+    if (previous !== digest && !allowed(file)) violations.add(file);
+  }
+  for (const file of Object.keys(baseline)) {
+    if (!snapshot.has(file) && !allowed(file)) violations.add(file);
+  }
+  return [...violations].sort();
+}
+
 export function approve(root, slug, by) {
   const ctx = load(root, slug);
   ensureActive(ctx);
-  ctx.state.approval = { by: identity(by), briefHash: ctx.briefHash, at: new Date().toISOString() };
+  const approver = identity(by);
+  const scope = parseScope(ctx.brief);
+  const baseline = new Map();
+  if (scope.length) fingerprint(root, undefined, baseline);
+  ctx.state.approval = { by: approver, briefHash: ctx.briefHash, at: new Date().toISOString() };
+  if (scope.length) Object.assign(ctx.state.approval, { scope, baseline: Object.fromEntries(baseline) });
   const hints = ctx.state.version >= 2 ? clarityHints(requirements(ctx.brief)) : [];
   delete ctx.state.check; delete ctx.state.review; delete ctx.state.completion;
   save(ctx, 'approved');
   const prepare = documents(ctx.state).spec ? ` Run docs ${slug} and complete the documents.` : '';
-  return `Approval recorded for this brief version.${prepare} Implement the change, then run check.` + formatHints(hints);
+  const guard = scope.length ? ` Scope guard: ${scope.length} pattern(s).` : '';
+  return `Approval recorded for this brief version.${guard}${prepare} Implement the change, then run check.` + formatHints(hints);
 }
 
 export function abandon(root, slug, reason) {
@@ -365,7 +427,10 @@ export function check(root, slug, command, options = {}) {
   const ctx = load(root, slug); approved(ctx);
   if (!command.length) throw new Error('Provide an explicit command after --, e.g. -- node --test.');
   const files = new Set();
-  const before = fingerprint(root, files);
+  const snapshot = new Map();
+  const before = fingerprint(root, files, snapshot);
+  const outside = scopeViolations(ctx, snapshot);
+  if (outside.length) throw new Error(`Outside approved scope: ${outside.join(', ')}. Update ## Allowed Files in brief and request approval, or revert the extra edits.`);
   const architecture = architectureReport(ctx, files);
   verifyKnowledge(ctx, files);
   const id = randomUUID();
@@ -506,6 +571,7 @@ function nextAction(state, flags) {
   if (flags.report.error) return flags.report.error;
   if (!flags.validApproval) return 'Request approval of the current brief.';
   if (flags.documentError) return flags.documentError;
+  if (flags.scopeError) return flags.scopeError;
   if (state.check?.status === 'failed') return 'Inspect the failed check and its logs. Fix the cause within scope. Repeat check.';
   if (!flags.validCheck) return state.check ? 'Inspect stale or missing evidence. Repeat check on the current code.' : 'Implement, then run check.';
   if (!flags.validReview) return 'Request independent review (or explicitly record self-review).' + (flags.architecture ? ' Include --architecture-note.' : '');
@@ -514,7 +580,7 @@ function nextAction(state, flags) {
   return state.route === 'infra' ? 'Preparation complete. Applying changes is NOT authorized.' : 'No local steps left. Publication/deploy is separate.';
 }
 
-function statusFlags(ctx, fp, files) {
+function statusFlags(ctx, fp, files, snapshot) {
   const validApproval = ctx.state.approval?.briefHash === ctx.briefHash;
   const validCheck = validApproval && ctx.state.check?.status === 'passed' && ctx.state.check.fingerprint === fp && ctx.state.check.briefHash === ctx.briefHash && ctx.state.check.lockIntact !== false && evidencePresent(ctx);
   const current = validCheck && ctx.state.review?.fingerprint === fp && ctx.state.review.briefHash === ctx.briefHash;
@@ -523,6 +589,8 @@ function statusFlags(ctx, fp, files) {
   if (validApproval && !current) {
     try { verifyKnowledge(ctx, files); } catch (error) { documentError = error.message; }
   }
+  const scope = validApproval && snapshot ? scopeViolations(ctx, snapshot) : [];
+  const scopeError = scope.length ? `Outside approved scope: ${scope.join(', ')}. Update ## Allowed Files in brief and request approval, or revert the extra edits.` : null;
   let architecture = null, architectureError = null;
   try {
     architecture = architectureReport(ctx, files);
@@ -532,13 +600,13 @@ function statusFlags(ctx, fp, files) {
   const pending = pendingIds(report);
   const complete = validReview && !pending.length && ctx.state.completion?.fingerprint === fp && ctx.state.completion.briefHash === ctx.briefHash;
   const abandoned = Boolean(ctx.state.abandoned);
-  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, documentError, architecture, architectureError, pendingIds: pending, hints: clarityHints(report.items) };
+  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, documentError, scopeError, architecture, architectureError, pendingIds: pending, hints: clarityHints(report.items) };
   return { ...flags, next: nextAction(ctx.state, flags) };
 }
 
-function statusEntry(root, slug, fp, files) {
+function statusEntry(root, slug, fp, files, snapshot) {
   const ctx = load(root, slug);
-  const f = statusFlags(ctx, fp, files);
+  const f = statusFlags(ctx, fp, files, snapshot);
   const details = f.report.items.map(r => `${r.id} ${r.outcome}: ${r.behavior}${r.observation ? ` — ${r.code} | ${r.test} | ${r.observation}` : ''}`);
   const reviewText = f.validReview ? (ctx.state.review?.self ? 'current (self-attested)' : 'current') : 'missing/stale';
   const checkText = f.validCheck ? 'passed/current' : ctx.state.check?.status === 'running' ? 'interrupted/running — inspect before retry' : 'missing/failed/stale';
@@ -548,6 +616,7 @@ function statusEntry(root, slug, fp, files) {
     ...(f.abandoned ? [`Abandoned: ${ctx.state.abandoned.reason}`] : []),
     `Approval: ${f.validApproval ? 'current' : 'missing/stale'}; check: ${checkText}; review: ${reviewText}; completion: ${f.complete ? 'current' : 'not current'}`,
     ...details,
+    ...(f.scopeError ? [`Scope: ${f.scopeError}`] : []),
     ...(f.architecture?.warnings ?? []).map(w => `WARNING: ${w}`),
     formatHints(f.hints).trimStart(),
     `Next: ${f.next}`,
@@ -560,23 +629,26 @@ export function status(root, slug) {
     if (!fs.existsSync(safePath(root, '.agent-workflow/config.json'))) return 'Not initialized. Run init --tool generic.';
     const dir = safePath(root, '.agent-workflow/changes');
     if (!fs.existsSync(dir)) return 'No changes yet. Start with new <name> --route fix --title "Desired outcome".';
-    const fp = fingerprint(root, files);
+    const snapshot = new Map();
+    const fp = fingerprint(root, files, snapshot);
     const entries = fs.readdirSync(dir, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && validSlug(entry.name))
       .map(entry => {
-        try { return statusEntry(root, entry.name, fp, files); }
+        try { return statusEntry(root, entry.name, fp, files, snapshot); }
         catch (e) { return `${entry.name}: invalid state (${e.message})`; }
       });
     return entries.join('\n\n') || 'No changes yet.';
   }
-  return statusEntry(root, slug, fingerprint(root, files), files);
+  const snapshot = new Map();
+  return statusEntry(root, slug, fingerprint(root, files, snapshot), files, snapshot);
 }
 
-function statusRecord(ctx, fp, files) {
-  const f = statusFlags(ctx, fp, files);
+function statusRecord(ctx, fp, files, snapshot) {
+  const f = statusFlags(ctx, fp, files, snapshot);
   return {
     requirements: f.report.items, pendingIds: f.pendingIds, specError: f.report.error ?? null, clarityHints: f.hints,
     depth: ctx.state.depth ?? 'brief', documents: documents(ctx.state), documentError: f.documentError,
+    scopeError: f.scopeError, scopePatterns: f.validApproval ? ctx.state.approval?.scope ?? [] : [],
     architectureError: f.architectureError, architectureWarnings: f.architecture?.warnings ?? [],
     architectureNote: f.validReview ? ctx.state.review.architectureNote ?? null : null,
     slug: ctx.state.slug, route: ctx.state.route, title: ctx.state.title, abandoned: f.abandoned,
@@ -593,16 +665,18 @@ export function statusJson(root, slug) {
     if (!fs.existsSync(safePath(root, '.agent-workflow/config.json'))) return { initialized: false, changes: [] };
     const dir = safePath(root, '.agent-workflow/changes');
     if (!fs.existsSync(dir)) return { initialized: true, changes: [] };
-    const fp = fingerprint(root, files);
+    const snapshot = new Map();
+    const fp = fingerprint(root, files, snapshot);
     const changes = fs.readdirSync(dir, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && validSlug(entry.name))
       .map(entry => {
-        try { return statusRecord(load(root, entry.name), fp, files); }
+        try { return statusRecord(load(root, entry.name), fp, files, snapshot); }
         catch (e) { return { slug: entry.name, error: e.message }; }
       });
     return { initialized: true, changes };
   }
-  return statusRecord(load(root, slug), fingerprint(root, files), files);
+  const snapshot = new Map();
+  return statusRecord(load(root, slug), fingerprint(root, files, snapshot), files, snapshot);
 }
 
 function gitCheckIgnore(root, relative) {

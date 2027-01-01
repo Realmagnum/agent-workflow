@@ -18,9 +18,28 @@ export function documents({ slug, depth }) {
 }
 
 const fields = {
-  spec: ['Outcome', 'Scope'],
   c4: ['Context', 'Containers', 'Components'],
   adr: ['Context', 'Alternatives', 'Decision', 'Consequences'],
+};
+const legacySpecFields = ['Outcome', 'Scope'];
+const currentSpecFields = ['Outcome', 'Scope', 'Owner Decisions', 'Scenarios and Failures'];
+
+function fieldsFor(state, kind) {
+  if (kind !== 'spec') return fields[kind];
+  return state.version === 3 && state.specVersion >= 2 ? currentSpecFields : legacySpecFields;
+}
+
+const guides = {
+  'Owner Decisions': `TODO: list decisions only the owner can make, or write "No owner decisions".
+<!-- Fork format:
+### F1: <question in plain words>
+- Situation / Ситуация: <live example>
+- Why the owner decides / Почему решает владелец: <money, data, access, irreversible or customer-facing effect>
+- Options / Варианты: A) <what the person sees and what it costs>; B) <include the simplest or "without it" option>
+- Recommendation / Рекомендация: <option and why>
+-->`,
+  'Scenarios and Failures': `TODO: list observable scenarios and failures, or write "Not applicable" for skipped items.
+<!-- Check relevant items in docs/checklists.md: empty, loading and error states; cancellation; repeated submit and retries; concurrent actions; partial failure; recovery after interruption. -->`,
 };
 
 export function templates(state, brief) {
@@ -30,7 +49,7 @@ export function templates(state, brief) {
   for (const [kind, file] of Object.entries(paths)) {
     const links = Object.entries(paths).filter(([key]) => key !== kind)
       .map(([key, target]) => `[${key}](../${target.slice(5)})`).join(' · ');
-    const sections = fields[kind].map(field => `## ${field}\nTODO`);
+    const sections = fieldsFor(state, kind).map(field => `## ${field}\n${guides[field] ?? 'TODO'}`);
     if (kind === 'spec') {
       sections.push('## Micro-Spec\n' + specs.map(r => `- ${r.id}: ${r.behavior}`).join('\n'));
       sections.push('## Trace\n' + specs.map(r => `- ${r.id} | TODO | TODO`).join('\n'));
@@ -43,8 +62,34 @@ export function templates(state, brief) {
 function section(text, field, file) {
   const parts = text.split(new RegExp(`^## ${field}[ \\t]*$`, 'm'));
   const body = parts[1]?.split(/^#{1,2}\s/m, 1)[0].trim();
-  if (parts.length !== 2 || !body || /^(TODO|TBD|-)$/i.test(body)) throw new Error(`Fill ## ${field} in ${file}.`);
+  if (parts.length !== 2 || !body || /^(TODO|TBD|-)$/i.test(body) || /^\s*(?:TODO|TBD)\b/im.test(body)) throw new Error(`Fill ## ${field} in ${file}.`);
   return body;
+}
+
+const label = pair => new RegExp(`^-\\s*(?:${pair})(?:\\s*\\/\\s*(?:${pair}))?\\s*[:：]\\s*\\S`, 'im');
+const forkLabels = [
+  label('Situation|Ситуация'),
+  label('Why the owner decides|Почему решает владелец'),
+  label('Options|Варианты'),
+  label('Recommendation|Рекомендация'),
+];
+
+function verifyDecisions(text, file) {
+  const visible = text.replace(/<!--[\s\S]*?-->/g, '').trim();
+  const parts = visible.split(/^###\s+(F\d+)\b[^\n]*$/m);
+  const ids = new Set();
+  for (let i = 1; i < parts.length; i += 2) {
+    const id = parts[i];
+    if (ids.has(id)) throw new Error(`Duplicate decision ${id} in ${file}.`);
+    ids.add(id);
+    const block = parts[i + 1].split(/^###\s/m, 1)[0];
+    if (!forkLabels.every(label => label.test(block))) {
+      throw new Error(`Fill Situation, Why the owner decides, Options and Recommendation for ${id} in ${file}.`);
+    }
+  }
+  if (!ids.size && !/(?:No owner decisions|Нет решений владельца)/i.test(visible)) {
+    throw new Error(`List decisions as ### F1 blocks or write "No owner decisions" in ${file}.`);
+  }
 }
 
 // Textual checks only. The reviewer evaluates the design and actual test coverage.
@@ -55,7 +100,7 @@ export function verifyDocuments(ctx, files, read, results = []) {
   for (const [kind, file] of Object.entries(paths)) {
     if (!files.has(file)) throw new Error(`Missing or ignored ${file}. Run docs ${ctx.state.slug} and check Git visibility.`);
     const text = read(file).replaceAll('\r\n', '\n');
-    for (const field of fields[kind]) section(text, field, file);
+    for (const field of fieldsFor(ctx.state, kind)) section(text, field, file);
     for (const target of Object.values(paths)) {
       if (target !== file && !text.includes(`](../${target.slice(5)})`)) throw new Error(`Restore the link from ${file} to ${target}.`);
     }
@@ -64,6 +109,7 @@ export function verifyDocuments(ctx, files, read, results = []) {
     if (saved.size !== specs.length || specs.some(r => saved.get(r.id) !== r.behavior)) {
       throw new Error(`Align ## Micro-Spec in ${file} with the approved brief.`);
     }
+    if (fieldsFor(ctx.state, 'spec').includes('Owner Decisions')) verifyDecisions(section(text, 'Owner Decisions', file), file);
     const seen = new Set();
     for (const line of section(text, 'Trace', file).split('\n').filter(s => s.trim())) {
       const [label, code, test, ...extra] = line.split('|').map(s => s.trim());

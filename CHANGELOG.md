@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+Skill visibility and stronger guardrails. The canonical skill now lives at `skills/agent-workflow/SKILL.md`; `init --tool generic` installs it to `.agents/skills/agent-workflow/SKILL.md` like Codex, and `--update` recognizes unmodified 0.6.0 skills. Spec documents gain `## Owner Decisions` (fork format: situation, why the owner decides, options, recommendation) and `## Scenarios and Failures` with a scenario checklist; the skill adds a fresh-agent spec review step. Optional `## Allowed Files` in the brief records an approved baseline snapshot and blocks edits outside the listed paths/globs after approval. Added the deterministic guardrail eval suite (`npm run evals`, seven scenarios), a CI contract template, and README sections separating skill guidance from CLI enforcement. New v3 tasks store `specVersion: 2` and require the new spec sections; existing v1–v3 changes keep their previous document requirements and fingerprint framing.
+
+Includes post-0.6.0 fixes from `main`: `init --update` preserves file mode; the CLI accepts `--option=value` and values starting with `-`; `validate` ignores an empty entry from `git ls-files`.
+
 ## 0.6.0
 
 Optional JSON architecture contracts, dependency diagrams, literal rules and expiring exceptions. `validate --staged` and an opt-in pre-commit hook check the Git index. Contract-aware v3 reviews require a separate architecture note.
