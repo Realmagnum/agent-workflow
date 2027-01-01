@@ -39,7 +39,7 @@ const guides = {
 - Recommendation / Рекомендация: <option and why>
 -->`,
   'Scenarios and Failures': `TODO: list observable scenarios and failures, or write "Not applicable" for skipped items.
-<!-- Check relevant items in docs/checklists.md: empty, loading and error states; cancellation; repeated submit and retries; concurrent actions; partial failure; recovery after interruption. For multi-component changes also check batch versus per-item calls, reused computations, canonical IDs, sync versus async ownership, dedup/outbox atomicity and runtime wiring. -->`,
+<!-- Check relevant items in docs/checklists.md: empty, loading and error states; cancellation; repeated submit and retries; concurrent actions; partial failure; recovery after interruption. For multi-component changes also check one state and command owner, batch versus per-item calls, reused computations, canonical IDs, contract parity with event round-trip tests, sync versus async ownership, dedup/outbox atomicity, runtime wiring and the named evidence level. -->`,
 };
 
 export function templates(state, brief) {

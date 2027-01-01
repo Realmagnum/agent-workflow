@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3
+
+Clarifies ownership, contract parity and evidence for cross-component changes. Only the state owner validates commands, changes counters and status and publishes its events; other components keep idempotent projections, and public commands enter through the project entry boundary addressed to the owner. For each new or changed field or event, the brief or spec lists the write path, read/response path, events, seed/fixture data and old-client behavior, and inter-service events require a producer-JSON-to-consumer-parser serialization round-trip test. Review names the reached evidence level from the ladder (unit with fakes, handler with real repository/outbox, full in-process flow with real serializers, live broker or external system end-to-end); cross-component behavior below the full in-process flow is `partial`, and live end-to-end is required only when that system is already available. Choose the depth after a short reconnaissance of contracts and dependencies and before `new`; if deeper scope appears before approval, abandon the old change and create one with the proper depth. `init --update` recognizes unmodified 0.8.2 skills.
+
 ## 0.8.2
 
 Clarifies two recurring failure modes in the interaction pass. Immutable analysis or lookup results must be stored with their source inputs in the owning state and reused on retries, redeliveries and follow-up attempts instead of calling the expensive dependency again. A canonical ID that already exists in the owning model, DTO or neighbour proto must be copied into the new model and contract; do not resolve display names at runtime or patch another service's lookup to accept names. Reviewers check both paths explicitly.

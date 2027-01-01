@@ -1,6 +1,6 @@
 {
   "name": "@realmagnum/agent-workflow",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "private": true,
   "description": "A small, evidence-based workflow for people working with coding agents",
   "type": "module",

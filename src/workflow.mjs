@@ -132,6 +132,7 @@ const skillV060 = 'da634d48134fe0de477c4796a3b6b10b2a24a3a348804b4027e69f63519a8
 const skillV070 = '3d47373891fe6fb18803013f47ecd02235a92607a71c5929fb33f1d0d4ce1260';
 const skillV080 = '14601e9d68ac6d9dba019f58bf0ced9e2188d5b81be08349fbf698d197cb8819';
 const skillV081 = 'd75dd28ef5c05ae94873b2acb24d418b5b8100201c502581e4a4b00c3b6b632b';
+const skillV082 = '81decb31a2f2b51386c86930166221c7850ac18e63a54bf5925c0913aa30aeb5';
 const configText = tool => JSON.stringify({ version: 1, tool }, null, 2) + '\n';
 
 export function init(root, tool = 'generic', dryRun = false, options = {}) {
@@ -153,7 +154,7 @@ export function init(root, tool = 'generic', dryRun = false, options = {}) {
     if (text === content) continue;
     const known = relative === '.agent-workflow/config.json'
       ? Object.keys(dirs).some(name => text === configText(name))
-      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040, publishedV040, skillV050, skillV060, skillV070, skillV080, skillV081].includes(hash(text));
+      : relative.endsWith('/SKILL.md') && [skillV010, skillV020, skillV030, skillV040, publishedV040, skillV050, skillV060, skillV070, skillV080, skillV081, skillV082].includes(hash(text));
     if (!known || !update) throw new Error(`Existing file differs: ${relative}. Nothing was overwritten. ${known ? 'Use --update to refresh generated files.' : 'Preserve your edits and merge manually.'}`);
     replacements.set(relative, original);
   }
