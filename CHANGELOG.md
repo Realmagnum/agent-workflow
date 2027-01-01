@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+Makes the interaction pass explicit before coding. The skill now asks for the public entry boundary, state owner and event publisher, canonical identifier source, batch/reuse opportunities and wiring evidence in the brief; the reviewer must verify the same points. The checklist clarifies that state owners write their own outbox events, a notification or consumer service is not a substitute for the public gateway, and canonical IDs from neighbouring models should be persisted instead of adapting downstream lookups to display names.
+
 ## 0.8.0
 
 A short, stack-agnostic interaction pass for multi-component changes. The skill and checklists now cover commands versus events, batch calls versus loops, reuse of immutable work, canonical IDs versus display names, outbox/dedup atomicity, runtime wiring and cross-layer evidence. The spec template references these checks. `context` indexes nested `AGENTS.md` instructions without reading document bodies. Unattended runs have an explicit approval policy: never sign as a person; stop or record an honest autonomous source when the user explicitly requested unattended implementation. `init --update` recognizes unmodified 0.7.0 skills.
