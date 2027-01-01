@@ -664,6 +664,14 @@ test('lock refuses dangling symlinks without creating their target', t => {
   assert.equal(fs.existsSync(target), false);
 });
 
+test('context indexes nested AGENTS instructions without requiring root docs', t => {
+  const root = repo(t);
+  write(root, 'services/api/AGENTS.md', 'Service instructions');
+  write(root, 'docs/README.md', 'Documentation index');
+  const map = JSON.parse(workflow.context(root, undefined, true));
+  assert.deepEqual(map.start, ['docs/README.md', 'services/api/AGENTS.md']);
+});
+
 test('CLI lifecycle preserves command argv literally without a shell or option reparsing', t => {
   const root = repo(t);
   ok(cli(root, 'init'));

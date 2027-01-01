@@ -21,13 +21,13 @@ For questions, the skill directs the agent to investigate read-only and answer. 
 
 ## Project knowledge
 
-Run `context --json` before initialization to list entry points and Markdown paths. Use `context knowledge` in this repository for a [worked example](specs/knowledge.md). Read only relevant C4 boundaries, decisions, requirements and tests.
+Run `context --json` before initialization to list entry points, including nested `AGENTS.md` instructions, and Markdown paths without reading bodies. Use `context knowledge` in this repository for a [worked example](specs/knowledge.md). Read only relevant C4 boundaries, decisions, requirements and tests.
 
 `fix` and `infra` use `brief` by default. `feature` uses `spec`. `product` and `cross-repo` use `architecture`. Override with `new --depth` when the impact differs. Existing v1/v2 tasks retain their previous rules.
 
 For `spec` or `architecture`, inspect `docs <slug> --dry-run` after approval. Run `docs <slug>` to create missing files. This copies approved Micro-Spec lines into Git-visible documents. Check for sensitive content first. Existing files are preserved. Fill Outcome and Scope. In `## Owner Decisions`, describe each owner decision as a fork `### F1` with `Situation`, `Why the owner decides`, `Options` and `Recommendation`, or write `No owner decisions`. Fill `## Scenarios and Failures` using the scenario checklists in [checklists.md](checklists.md). For architecture, complete the linked C4 and ADR sections. Before `check`, replace each Trace row with `- MS-001 | src/search.js | test/search.js` using actual paths. Match the review paths. Inspect `documentError` in `status --json`. Recheck after edits. Reviewers assess design consistency. Include these files with the code in Git; the CLI does not stage or commit them.
 
-For `spec` and `architecture`, before approval ask a fresh agent with no conversation history to read only the brief and project notes. After filling the documents, give a fresh agent only the spec, C4, ADR and referenced code to find gaps before dependent implementation. This review is guided by the skill; the CLI cannot assess its quality.
+For `spec` and `architecture`, before approval ask a fresh agent with no conversation history to read only the brief and project notes. After filling the documents, give a fresh agent only the spec, C4, ADR and referenced code to find gaps before dependent implementation. For multi-component changes, the [checklists](checklists.md) add a general pass over commands and events, batch versus N+1 calls, reuse of computations, canonical IDs, outbox/dedup, runtime wiring and cross-layer tests. This review is guided by the skill; the CLI cannot assess its quality.
 
 Add an optional `## Allowed Files` section to the brief to restrict edits after approval: one project-relative path or glob per line as a `- ` bullet (`*`, `**`, `?`). Editing, creating or deleting files outside the list makes `check` fail with `Outside approved scope`. Generated workflow documents for the current slug are allowed automatically. Changing the list requires editing the brief and approving again; without the section the guard is disabled.
 

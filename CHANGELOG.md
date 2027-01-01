@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+A short, stack-agnostic interaction pass for multi-component changes. The skill and checklists now cover commands versus events, batch calls versus loops, reuse of immutable work, canonical IDs versus display names, outbox/dedup atomicity, runtime wiring and cross-layer evidence. The spec template references these checks. `context` indexes nested `AGENTS.md` instructions without reading document bodies. Unattended runs have an explicit approval policy: never sign as a person; stop or record an honest autonomous source when the user explicitly requested unattended implementation. `init --update` recognizes unmodified 0.7.0 skills.
+
 ## 0.7.0
 
 Skill visibility and stronger guardrails. The canonical skill now lives at `skills/agent-workflow/SKILL.md`; `init --tool generic` installs it to `.agents/skills/agent-workflow/SKILL.md` like Codex, and `--update` recognizes unmodified 0.6.0 skills. Spec documents gain `## Owner Decisions` (fork format: situation, why the owner decides, options, recommendation) and `## Scenarios and Failures` with a scenario checklist; the skill adds a fresh-agent spec review step. Optional `## Allowed Files` in the brief records an approved baseline snapshot and blocks edits outside the listed paths/globs after approval. Added the deterministic guardrail eval suite (`npm run evals`, seven scenarios), a CI contract template, and README sections separating skill guidance from CLI enforcement. New v3 tasks store `specVersion: 2` and require the new spec sections; existing v1–v3 changes keep their previous document requirements and fingerprint framing.
