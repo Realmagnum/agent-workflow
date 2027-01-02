@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Added `agent-workflow notes <slug>` overwrite-only debugging ledger (`<= 800` words, `--file`, `--clear`, `--truncate`, `--strip-code`, `--json`), anti-tunnel-vision guard (`tunnelVision` after 2 consecutive failed `check` runs), and no-code `## Approaches` ideation hints (`ideationHints`) in `src/ledger.mjs`.
+
 ## 0.7.0
 
 Skill visibility and stronger guardrails. The canonical skill now lives at `skills/agent-workflow/SKILL.md`; `init --tool generic` installs it to `.agents/skills/agent-workflow/SKILL.md` like Codex, and `--update` recognizes unmodified 0.6.0 skills. Spec documents gain `## Owner Decisions` (fork format: situation, why the owner decides, options, recommendation) and `## Scenarios and Failures` with a scenario checklist; the skill adds a fresh-agent spec review step. Optional `## Allowed Files` in the brief records an approved baseline snapshot and blocks edits outside the listed paths/globs after approval. Added the deterministic guardrail eval suite (`npm run evals`, seven scenarios), a CI contract template, and README sections separating skill guidance from CLI enforcement. New v3 tasks store `specVersion: 2` and require the new spec sections; existing v1–v3 changes keep their previous document requirements and fingerprint framing.

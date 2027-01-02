@@ -75,7 +75,8 @@ For spec or architecture, ask a fresh agent with no conversation history to read
    - For C4, name actors, external systems, deployable units, data stores and affected components. Describe direction and purpose of each interaction.
    - For ADR, state constraints, alternatives, choice and consequences. Preserve accepted decisions. Use a new slug for a superseding decision.
    - For spec or architecture, hand the filled documents to a fresh agent with no conversation history. It reads only those files and the code they reference and reports gaps before dependent coding continues. Fix the documents first.
-   - Plan the regression test for each ID. For a fix, confirm it catches the symptom when safe.
+   - For tricky `fix` tasks, fill `## Approaches` with 2–3 distinct approaches in prose (no fenced code blocks) and edge cases before editing.
+   - Use `notes <slug> --text "..."` as an overwrite-only debugging ledger (<= 800 words; remove disproven hypotheses). Read `notes <slug>` on handoff.
 4. Implement a small change. For parallel work, agree on contracts first. Use separate worktrees.
 5. In each handoff, specify the ID, owned files, constraints, check and stop condition.
 6. For recurring failures, identify the shared cause. Fix the smallest shared rule or validator in scope. Add a regression test. Keep version-specific exceptions near the affected code.
@@ -104,7 +105,7 @@ Explain the gap. Use `-` for missing paths. These outcomes block completion.
 
 1. Run `status <slug> --json`. Inspect observation hints. If the record is vague, repeat review with actual evidence.
 2. If the source changes, repeat check and review. If interrupted, inspect processes and external effects before retrying.
-3. Before declaring a blocker, try a safe alternative. After three unsuccessful fixes for one issue, pause that item. State the exact blocker and decision needed. Finish independent items.
+3. Before declaring a blocker, try a safe alternative. After 2 consecutive failed `check` runs (`tunnelVision.triggered` in `status --json`), stop patching the same approach, rewrite `notes <slug>` with disproven hypotheses, and switch to an alternative approach (or pause after 3 total failed attempts and escalate to the owner).
 4. Compare the original request with the IDs. If a deliverable is missing, update the brief and renew approval. Inspect `pendingIds` and `next`. Run `finish <slug>` only when the current state calls for it.
 5. Report each ID, expected result, observation and remaining gap. List durable documents to include with the code in Git. Give a reproducible check or a safe next action. If any requested work remains blocked, report partial progress.
 
