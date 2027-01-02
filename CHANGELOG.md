@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Added `agent-workflow notes <slug>` overwrite-only debugging ledger (`<= 800` words, `--file`, `--clear`, `--truncate`, `--strip-code`, `--json`), anti-tunnel-vision guard (`tunnelVision` after 2 consecutive failed `check` runs), and no-code `## Approaches` ideation hints (`ideationHints`) in `src/ledger.mjs`.
+
 ## 0.8.3
 
 Clarifies ownership, contract parity and evidence for cross-component changes. Only the state owner validates commands, changes counters and status and publishes its events; other components keep idempotent projections, and public commands enter through the project entry boundary addressed to the owner. For each new or changed field or event, the brief or spec lists the write path, read/response path, events, seed/fixture data and old-client behavior, and inter-service events require a producer-JSON-to-consumer-parser serialization round-trip test. Review names the reached evidence level from the ladder (unit with fakes, handler with real repository/outbox, full in-process flow with real serializers, live broker or external system end-to-end); cross-component behavior below the full in-process flow is `partial`, and live end-to-end is required only when that system is already available. Choose the depth after a short reconnaissance of contracts and dependencies and before `new`; if deeper scope appears before approval, abandon the old change and create one with the proper depth. `init --update` recognizes unmodified 0.8.2 skills.
@@ -17,7 +21,10 @@ Makes the interaction pass explicit before coding. The skill now asks for the pu
 ## 0.8.0
 
 A short, stack-agnostic interaction pass for multi-component changes. The skill and checklists now cover commands versus events, batch calls versus loops, reuse of immutable work, canonical IDs versus display names, outbox/dedup atomicity, runtime wiring and cross-layer evidence. The spec template references these checks. `context` indexes nested `AGENTS.md` instructions without reading document bodies. Unattended runs have an explicit approval policy: never sign as a person; stop or record an honest autonomous source when the user explicitly requested unattended implementation. `init --update` recognizes unmodified 0.7.0 skills.
+=======
+## [Unreleased]
 
+- Added `agent-workflow notes <slug>` overwrite-only debugging ledger (`<= 800` words, `--file`, `--clear`, `--truncate`, `--strip-code`, `--json`), anti-tunnel-vision guard (`tunnelVision` after 2 consecutive failed `check` runs), and no-code `## Approaches` ideation hints (`ideationHints`) in `src/ledger.mjs`.
 ## 0.7.0
 
 Skill visibility and stronger guardrails. The canonical skill now lives at `skills/agent-workflow/SKILL.md`; `init --tool generic` installs it to `.agents/skills/agent-workflow/SKILL.md` like Codex, and `--update` recognizes unmodified 0.6.0 skills. Spec documents gain `## Owner Decisions` (fork format: situation, why the owner decides, options, recommendation) and `## Scenarios and Failures` with a scenario checklist; the skill adds a fresh-agent spec review step. Optional `## Allowed Files` in the brief records an approved baseline snapshot and blocks edits outside the listed paths/globs after approval. Added the deterministic guardrail eval suite (`npm run evals`, seven scenarios), a CI contract template, and README sections separating skill guidance from CLI enforcement. New v3 tasks store `specVersion: 2` and require the new spec sections; existing v1–v3 changes keep their previous document requirements and fingerprint framing.

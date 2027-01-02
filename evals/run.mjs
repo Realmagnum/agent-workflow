@@ -185,6 +185,37 @@ const scenarios = [
       }
     },
   },
+  {
+    name: 'notes-budget-and-tunnel-vision-reset',
+    run: () => withPrepared(root => {
+      write(root, 'regression.js', 'process.exit(1);\n');
+      ok(cli(root, 'approve', slug, '--by', 'Alice'));
+      const r1 = cli(root, 'check', slug, '--', process.execPath, 'regression.js');
+      assert.equal(r1.status, 1);
+      assert.match(r1.stdout, /Check failed/);
+      const r2 = cli(root, 'check', slug, '--', process.execPath, 'regression.js');
+      assert.equal(r2.status, 1);
+      assert.match(r2.stdout, /Tunnel-vision guard/);
+      assert.equal(status(root).tunnelVision.triggered, true);
+      const over = Array.from({ length: 801 }, (_, i) => `w${i}`).join(' ');
+      rejected(cli(root, 'notes', slug, '--text', over), /800-word budget/);
+      ok(cli(root, 'notes', slug, '--text', 'Disproved A; switching to B.'));
+      const report = status(root);
+      assert.equal(report.tunnelVision.triggered, false);
+      assert.equal(report.tunnelVision.consecutiveFailures, 0);
+      assert.equal(report.approval.current, true);
+    }),
+  },
+  {
+    name: 'ideation-hints-flag-code-and-single-approach',
+    run: () => withPrepared(root => {
+      const report1 = status(root);
+      assert.equal(report1.ideationHints.some(h => h.rule === 'code-in-ideation'), true);
+      write(root, `.agent-workflow/changes/${slug}/brief.md`, brief('- MS-001: Valid credentials allow login.', '## Approaches\n- Approach 1\n- Approach 2\n\n'));
+      const report2 = status(root);
+      assert.deepEqual(report2.ideationHints, []);
+    }, 'fix', brief('- MS-001: Valid credentials allow login.', '## Approaches\n- Approach 1\n```js\nx()\n```\n\n')),
+  },
 ];
 
 let failed = 0;

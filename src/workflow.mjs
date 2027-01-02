@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { requirements, assess, validateResults } from './microspec.mjs';
 import { clarityHints, formatHints } from './clarity.mjs';
+import { MAX_NOTES_WORDS, countWords, validateNotes, ideationHints, tunnelVisionState } from './ledger.mjs';
 import { depths, defaultDepth, documents, templates, verifyDocuments } from './knowledge.mjs';
 import { audit, contract, gitReader, readRegular, render } from './architecture.mjs';
 
@@ -238,7 +239,7 @@ export function createChange(root, slug, route, title, depth = defaultDepth(rout
   const dir = slugPath(root, slug);
   if (fs.existsSync(dir)) throw new Error(`Change ${slug} already exists. Use status ${slug}.`);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'brief.md'), `# ${clean}\n\nRoute: ${route}\n\n## Outcome / Результат\nName the user and the visible change. Use the same names throughout.\n\n## Scope / Границы\nWhat changes, and what must not change?\n\n## Micro-Spec\n- MS-001: \n\n## Checks / Проверки\nFor each ID: state the condition. Give one action per step. State the expected result.\nCopy the exact command from the project. Reject zero tests. Mark unknowns for clarification.\n\n## Allowed Files / Разрешённые файлы\nOptional scope guard. After approval, list one project-relative path or glob per line starting with "- ". Edits outside the list block check. Workflow documents created by docs are allowed automatically. Leave empty to disable.\n\n## States and recovery / Состояния и восстановление\nInclude cancellation, retries, concurrency and interruption where relevant.\n\n## Risks / Риски\nPut warnings before risky steps. State when to stop. Describe rollback.\n${route === 'infra' ? '\nInfrastructure route: preparation and dry-run only. Completion does not authorize applying changes.\n' : ''}`, { flag: 'wx' });
+  fs.writeFileSync(path.join(dir, 'brief.md'), `# ${clean}\n\nRoute: ${route}\n\n## Outcome / Результат\nName the user and the visible change. Use the same names throughout.\n\n## Scope / Границы\nWhat changes, and what must not change?\n\n${route === 'fix' ? '## Approaches / Варианты решения\nOptional for tricky bugs. Before editing, list 2–3 distinct approaches in prose (no code blocks) with edge cases and trade-offs.\n\n' : ''}## Micro-Spec\n- MS-001: \n\n## Checks / Проверки\nFor each ID: state the condition. Give one action per step. State the expected result.\nCopy the exact command from the project. Reject zero tests. Mark unknowns for clarification.\n\n## Allowed Files / Разрешённые файлы\nOptional scope guard. After approval, list one project-relative path or glob per line starting with "- ". Edits outside the list block check. Workflow documents created by docs are allowed automatically. Leave empty to disable.\n\n## States and recovery / Состояния и восстановление\nInclude cancellation, retries, concurrency and interruption where relevant.\n\n## Risks / Риски\nPut warnings before risky steps. State when to stop. Describe rollback.\n${route === 'infra' ? '\nInfrastructure route: preparation and dry-run only. Completion does not authorize applying changes.\n' : ''}`, { flag: 'wx' });
   atomic(path.join(dir, 'state.json'), { version: 3, specVersion: 2, depth, architecture, slug, route, title: clean, events: [{ type: 'created', at: new Date().toISOString() }] });
   return `Created ${slug}. Depth: ${depth}. Edit .agent-workflow/changes/${slug}/brief.md. Write one observable result per ID. Run status ${slug} before requesting approval.`;
 }
@@ -246,8 +247,11 @@ export function createChange(root, slug, route, title, depth = defaultDepth(rout
 function validateState(state, slug) {
   if (![1, 2, 3].includes(state.version) || state.slug !== slug || !routes.includes(state.route) || !Array.isArray(state.events)) throw new Error('Unsupported or invalid change state.');
   if (state.version === 3 ? !depths.includes(state.depth) : state.depth !== undefined) throw new Error('Invalid change depth. Restore state.json.');
-  for (const key of ['approval', 'check', 'review', 'completion', 'abandoned']) {
+  for (const key of ['approval', 'check', 'review', 'completion', 'abandoned', 'notes']) {
     if (state[key] !== undefined && (state[key] === null || typeof state[key] !== 'object' || Array.isArray(state[key]))) throw new Error('Unsupported or invalid change state.');
+  }
+  if (state.consecutiveCheckFailures !== undefined && (!Number.isInteger(state.consecutiveCheckFailures) || state.consecutiveCheckFailures < 0)) {
+    throw new Error('Invalid consecutiveCheckFailures in state.json.');
   }
   if (state.approval !== undefined && typeof state.approval.by !== 'string') throw new Error('Invalid approval in state.json.');
   if (state.review !== undefined && (typeof state.review.by !== 'string' || typeof state.review.note !== 'string')) throw new Error('Invalid review in state.json.');
@@ -301,6 +305,14 @@ export function context(root, slug, json = false) {
   for (const kind of ['architecture', 'adr', 'specs']) {
     const entries = visible.filter(p => p.startsWith(`docs/${kind}/`));
     map[kind] = slug ? entries.filter(p => p === `docs/${kind}/${slug}.md` || p.endsWith('/README.md')) : entries;
+  }
+  if (slug) {
+    const notesRel = `.agent-workflow/changes/${slug}/notes.md`;
+    try {
+      if (fs.lstatSync(safePath(root, notesRel), { throwIfNoEntry: false })?.isFile()) {
+        map.notes = [notesRel];
+      }
+    } catch {}
   }
   if (json) return JSON.stringify(map, null, 2);
   return Object.entries(map).map(([key, entries]) => `${key}: ${entries.join(', ') || '—'}`).join('\n');
@@ -404,7 +416,11 @@ export function approve(root, slug, by) {
   if (scope.length) fingerprint(root, undefined, baseline);
   ctx.state.approval = { by: approver, briefHash: ctx.briefHash, at: new Date().toISOString() };
   if (scope.length) Object.assign(ctx.state.approval, { scope, baseline: Object.fromEntries(baseline) });
-  const hints = ctx.state.version >= 2 ? clarityHints(requirements(ctx.brief)) : [];
+  ctx.state.consecutiveCheckFailures = 0;
+  const hints = [
+    ...(ctx.state.version >= 2 ? clarityHints(requirements(ctx.brief)) : []),
+    ...ideationHints(ctx.brief, ctx.state.route),
+  ];
   delete ctx.state.check; delete ctx.state.review; delete ctx.state.completion;
   save(ctx, 'approved');
   const prepare = documents(ctx.state).spec ? ` Run docs ${slug} and complete the documents.` : '';
@@ -482,12 +498,68 @@ export function check(root, slug, command, options = {}) {
   const record = JSON.stringify(ctx.state.check, null, 2) + '\n';
   fs.writeFileSync(safePath(root, `${relative}/result.json`), record, { flag: 'wx', mode: 0o600 });
   ctx.state.check.recordHash = hash(record);
+  ctx.state.consecutiveCheckFailures = passed ? 0 : (ctx.state.consecutiveCheckFailures ?? 0) + 1;
+  const tv = tunnelVisionState(ctx.state);
   safePath(root, `.agent-workflow/changes/${slug}/state.json`);
   if (lockIntact) {
     if (!ownsLock(root, token)) throw new Error('Workflow lock lost. Inspect status before retrying.');
     save(ctx, 'check-' + ctx.state.check.status);
   }
-  return { passed, message: `Check ${ctx.state.check.status}. Logs: ${relative}\n${before !== after ? 'Source changed during the command; run a read-only check again.\n' : ''}${!lockIntact ? 'The workflow lock was removed or replaced during the check; evidence is rejected.\n' : ''}Exit zero does not prove test coverage. Inspect the test count and scenarios.` };
+  const tvNote = !passed && tv.triggered
+    ? `\nTunnel-vision guard (${tv.consecutiveFailures} consecutive failed checks): ${tv.guidance}`
+    : '';
+  return { passed, message: `Check ${ctx.state.check.status}. Logs: ${relative}\n${before !== after ? 'Source changed during the command; run a read-only check again.\n' : ''}${!lockIntact ? 'The workflow lock was removed or replaced during the check; evidence is rejected.\n' : ''}Exit zero does not prove test coverage. Inspect the test count and scenarios.${tvNote}` };
+}
+
+export function notes(root, slug, options = {}) {
+  const notesRel = `.agent-workflow/changes/${slug}/notes.md`;
+  const notesFile = safePath(root, notesRel);
+  const isWrite = options.text !== undefined || options.file !== undefined || Boolean(options.clear);
+  const ctx = load(root, slug);
+  if (!isWrite) {
+    const exists = fs.existsSync(notesFile);
+    const text = exists ? fs.readFileSync(notesFile, 'utf8') : '';
+    const words = exists ? countWords(text) : 0;
+    const revision = ctx.state.notes?.revision ?? (exists ? 1 : 0);
+    const updatedAt = ctx.state.notes?.updatedAt ?? null;
+    if (options.json) {
+      return { slug, exists, path: notesRel, words, maxWords: MAX_NOTES_WORDS, revision, updatedAt, text };
+    }
+    return exists
+      ? `Notes for ${slug} (${words}/${MAX_NOTES_WORDS} words, rev ${revision}):\n\n${text.trimEnd()}`
+      : `No notes recorded for ${slug}.`;
+  }
+  ensureActive(ctx);
+  if (options.clear && (options.text !== undefined || options.file !== undefined)) {
+    throw new Error('Cannot combine --clear with --text or --file.');
+  }
+  if (options.text !== undefined && options.file !== undefined) {
+    throw new Error('Choose either --text or --file, not both.');
+  }
+  if (options.clear) {
+    if (fs.existsSync(notesFile)) fs.unlinkSync(notesFile);
+    delete ctx.state.notes;
+    save(ctx, 'notes-cleared');
+    return `Notes cleared for ${slug}.`;
+  }
+  const raw = options.text !== undefined
+    ? options.text
+    : fs.readFileSync(safePath(root, options.file), 'utf8');
+  const validated = validateNotes(raw, {
+    truncate: Boolean(options.truncate),
+    stripCode: Boolean(options.stripCode),
+  });
+  replaceFile(notesFile, validated.text + '\n');
+  const revision = (ctx.state.notes?.revision ?? 0) + 1;
+  ctx.state.notes = {
+    words: validated.words,
+    maxWords: MAX_NOTES_WORDS,
+    revision,
+    updatedAt: new Date().toISOString(),
+  };
+  ctx.state.consecutiveCheckFailures = 0;
+  save(ctx, 'notes-updated');
+  return `Notes overwritten for ${slug} (${validated.words}/${MAX_NOTES_WORDS} words, rev ${revision}). Consecutive check-failure counter reset.`;
 }
 
 function evidencePresent(ctx) {
@@ -576,7 +648,12 @@ function nextAction(state, flags) {
   if (!flags.validApproval) return 'Request approval of the current brief.';
   if (flags.documentError) return flags.documentError;
   if (flags.scopeError) return flags.scopeError;
-  if (state.check?.status === 'failed') return 'Inspect the failed check and its logs. Fix the cause within scope. Repeat check.';
+  if (state.check?.status === 'failed') {
+    if (flags.tunnelVision?.triggered) {
+      return `Tunnel-vision guard (${flags.tunnelVision.consecutiveFailures} consecutive failed checks): rewrite notes for ${state.slug} with disproven hypotheses and switch approach (or escalate to the owner).`;
+    }
+    return 'Inspect the failed check and its logs. Fix the cause within scope. Repeat check.';
+  }
   if (!flags.validCheck) return state.check ? 'Inspect stale or missing evidence. Repeat check on the current code.' : 'Implement, then run check.';
   if (!flags.validReview) return 'Request independent review (or explicitly record self-review).' + (flags.architecture ? ' Include --architecture-note.' : '');
   if (flags.pendingIds.length) return `Resolve ${flags.pendingIds.join(', ')}. Repeat check if needed. Repeat review.`;
@@ -604,7 +681,20 @@ function statusFlags(ctx, fp, files, snapshot) {
   const pending = pendingIds(report);
   const complete = validReview && !pending.length && ctx.state.completion?.fingerprint === fp && ctx.state.completion.briefHash === ctx.briefHash;
   const abandoned = Boolean(ctx.state.abandoned);
-  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, documentError, scopeError, architecture, architectureError, pendingIds: pending, hints: clarityHints(report.items) };
+  const tunnelVision = tunnelVisionState(ctx.state);
+  const ideation = ideationHints(ctx.brief, ctx.state.route);
+  const notesRel = `.agent-workflow/changes/${ctx.state.slug}/notes.md`;
+  let notesExists = false;
+  try { notesExists = fs.lstatSync(safePath(ctx.root, notesRel), { throwIfNoEntry: false })?.isFile() ?? false; } catch {}
+  const notesMeta = {
+    exists: notesExists,
+    path: notesRel,
+    words: notesExists ? (ctx.state.notes?.words ?? countWords(fs.readFileSync(safePath(ctx.root, notesRel), 'utf8'))) : 0,
+    maxWords: MAX_NOTES_WORDS,
+    revision: ctx.state.notes?.revision ?? (notesExists ? 1 : 0),
+    updatedAt: ctx.state.notes?.updatedAt ?? null,
+  };
+  const flags = { validApproval, validCheck, validReview, complete, abandoned, report, documentError, scopeError, architecture, architectureError, pendingIds: pending, hints: clarityHints(report.items), ideationHints: ideation, tunnelVision, notes: notesMeta };
   return { ...flags, next: nextAction(ctx.state, flags) };
 }
 
@@ -621,8 +711,10 @@ function statusEntry(root, slug, fp, files, snapshot) {
     `Approval: ${f.validApproval ? 'current' : 'missing/stale'}; check: ${checkText}; review: ${reviewText}; completion: ${f.complete ? 'current' : 'not current'}`,
     ...details,
     ...(f.scopeError ? [`Scope: ${f.scopeError}`] : []),
+    ...(f.notes.exists ? [`Notes: ${f.notes.words}/${f.notes.maxWords} words (rev ${f.notes.revision})`] : []),
+    ...(f.tunnelVision.triggered ? [`Tunnel-vision guard: ${f.tunnelVision.consecutiveFailures} consecutive failed checks — ${f.tunnelVision.guidance}`] : []),
     ...(f.architecture?.warnings ?? []).map(w => `WARNING: ${w}`),
-    formatHints(f.hints).trimStart(),
+    formatHints([...f.hints, ...f.ideationHints]).trimStart(),
     `Next: ${f.next}`,
   ].filter(Boolean).join('\n');
 }
@@ -651,6 +743,7 @@ function statusRecord(ctx, fp, files, snapshot) {
   const f = statusFlags(ctx, fp, files, snapshot);
   return {
     requirements: f.report.items, pendingIds: f.pendingIds, specError: f.report.error ?? null, clarityHints: f.hints,
+    ideationHints: f.ideationHints, notes: f.notes, tunnelVision: f.tunnelVision,
     depth: ctx.state.depth ?? 'brief', documents: documents(ctx.state), documentError: f.documentError,
     scopeError: f.scopeError, scopePatterns: f.validApproval ? ctx.state.approval?.scope ?? [] : [],
     architectureError: f.architectureError, architectureWarnings: f.architecture?.warnings ?? [],
